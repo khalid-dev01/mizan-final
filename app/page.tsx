@@ -1,0 +1,464 @@
+"use client";
+
+import { AnimatePresence, motion } from "framer-motion";
+import {
+  ArrowRight,
+  Check,
+  CircleAlert,
+  Eye,
+  EyeOff,
+  Landmark,
+  Lock,
+  Moon,
+  Scale,
+  ShieldCheck,
+  Sparkles,
+  Sun,
+  Users,
+} from "lucide-react";
+import { useRouter } from "next/navigation";
+import { useEffect, useState, type FormEvent } from "react";
+import { BrandLockup, LogoMark } from "@/components/brand/logo";
+import { Avatar, Badge, Field, IconButton, Segmented } from "@/components/ui/primitives";
+import { FadeIn } from "@/components/ui/motion";
+import { formatMoney } from "@/lib/format";
+import { useMizan } from "@/lib/store";
+import type { Locale } from "@/lib/types";
+import { cn, isEmail, isValidUsername, normalizeUsername } from "@/lib/utils";
+
+type Mode = "signin" | "signup";
+
+export default function AuthPage() {
+  const router = useRouter();
+  const {
+    state,
+    hydrated,
+    t,
+    locale,
+    setLocale,
+    setTheme,
+    signIn,
+    signUp,
+    cloudMode,
+    toast,
+  } = useMizan();
+
+  const [mode, setMode] = useState<Mode>("signin");
+  const [email, setEmail] = useState(cloudMode ? "" : "user@mizan.app");
+  const [password, setPassword] = useState(cloudMode ? "" : "mizan2026");
+  const [name, setName] = useState("");
+  const [username, setUsername] = useState("");
+  const [reveal, setReveal] = useState(false);
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [notice, setNotice] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    if (state.session.signedIn) {
+      router.replace(state.profile.onboarded ? "/hub" : "/onboarding");
+    }
+  }, [hydrated, state.session.signedIn, state.profile.onboarded, router]);
+
+  const isDark = state.preferences.theme === "dark";
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    setNotice("");
+    const nextErrors: Record<string, string> = {};
+    if (!isEmail(email)) nextErrors.email = t("auth.errorEmail");
+    if (password.length < 8) nextErrors.password = t("auth.errorPassword");
+    if (mode === "signup") {
+      if (name.trim().length < 2) nextErrors.name = t("auth.errorName");
+      if (!isValidUsername(username)) nextErrors.username = t("auth.errorUsername");
+    }
+    setErrors(nextErrors);
+    if (Object.keys(nextErrors).length > 0) return;
+
+    setBusy(true);
+    try {
+      const result =
+        mode === "signup"
+          ? await signUp({
+              email: email.trim(),
+              password,
+              name: name.trim(),
+              username: normalizeUsername(username),
+            })
+          : await signIn(email.trim(), password);
+
+      if (!result.ok) {
+        setErrors({ form: result.error ?? t("auth.errorCredentials") });
+        return;
+      }
+      if (result.needsConfirmation) {
+        setNotice(t("auth.confirmEmail"));
+        return;
+      }
+      // The effect above also redirects; this keeps a freshly created cloud
+      // profile on the onboarding path without waiting for a re-render.
+      router.push(result.onboarded === false ? "/onboarding" : "/hub");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const enterDemo = () => {
+    void signIn(state.profile.email);
+    toast(locale === "ar" ? "مساحة العرض جاهزة — أهلاً بك" : "Demo workspace ready — welcome in", "info");
+    router.push(state.profile.onboarded ? "/hub" : "/onboarding");
+  };
+
+  return (
+    <div className="relative z-10 min-h-dvh lg:grid lg:grid-cols-[1.06fr_0.94fr]">
+      {/* ------------------------------- brand panel ------------------------------- */}
+      <section className="relative flex flex-col justify-between overflow-hidden border-line/10 px-6 pb-3 pt-6 lg:border-e lg:px-10 lg:py-10 xl:px-14">
+        <div
+          className="pointer-events-none absolute -top-40 start-[-10%] h-[520px] w-[520px] rounded-full opacity-70 blur-3xl"
+          style={{ background: "radial-gradient(circle, rgb(var(--brand) / 0.22), transparent 65%)" }}
+        />
+        <div className="relative flex items-center justify-between">
+          <BrandLockup showTagline />
+          <div className="hidden items-center gap-2 sm:flex lg:hidden">
+            <LocaleTheme locale={locale} setLocale={setLocale} setTheme={setTheme} isDark={isDark} />
+          </div>
+        </div>
+
+        <div className="relative mt-6 max-w-xl lg:mt-0">
+          <FadeIn>
+            <div className="mb-4 inline-flex items-center gap-2 rounded-full border border-brand/25 bg-brand/[0.08] px-3 py-1.5 text-[11px] font-medium text-brand">
+              <Sparkles size={12} />
+              {t("auth.demoBadge")}
+              <span className="mx-1 h-1 w-1 rounded-full bg-brand/40" />
+              <span className="text-brand/80">v1.0</span>
+            </div>
+          </FadeIn>
+          <FadeIn delay={0.06}>
+            <h1 className="font-display text-[30px] font-semibold leading-[1.06] tracking-[-0.03em] text-ink sm:text-[38px] lg:text-[46px] xl:text-[52px]">
+              {t("auth.brandLine")}
+            </h1>
+          </FadeIn>
+          <FadeIn delay={0.12}>
+            <p className="mt-3 max-w-md text-[12px] leading-relaxed text-muted sm:mt-4 sm:text-[13.5px]">
+              {t("app.tagline")}{" "}
+              {locale === "ar"
+                ? "محفظة خاصة، دفتر مشترك، إيصالات موثّقة، وتسوية بخطوتين — كل ذلك بواجهة واحدة."
+                : "A private wallet, a household ledger, proof on every bill and a two-step settlement — one surface for all of it."}
+            </p>
+          </FadeIn>
+
+          <div className="mt-8 hidden space-y-3.5 lg:block">
+            {[
+              { icon: Scale, title: t("auth.feature2t"), body: t("auth.feature2b") },
+              { icon: Users, title: t("auth.feature1t"), body: t("auth.feature1b") },
+              { icon: ShieldCheck, title: t("auth.feature3t"), body: t("auth.feature3b") },
+            ].map((feature, index) => (
+              <FadeIn key={feature.title} delay={0.18 + index * 0.06}>
+                <div className="flex gap-3.5">
+                  <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-line/10 bg-surface/60 text-brand">
+                    <feature.icon size={16} strokeWidth={1.8} />
+                  </span>
+                  <div>
+                    <p className="text-[12.5px] font-semibold text-ink">{feature.title}</p>
+                    <p className="mt-0.5 max-w-sm text-[11.5px] leading-relaxed text-muted">{feature.body}</p>
+                  </div>
+                </div>
+              </FadeIn>
+            ))}
+          </div>
+
+          <div className="mt-9 hidden lg:block">
+            <LedgerPreview t={t} locale={locale} />
+          </div>
+        </div>
+
+        <div className="relative mt-10 hidden items-center gap-5 text-[10.5px] font-medium uppercase tracking-[0.14em] text-faint lg:flex">
+          <span className="flex items-center gap-1.5">
+            <Lock size={11} /> {t("auth.trustPrivate")}
+          </span>
+          <span className="flex items-center gap-1.5">
+            <Landmark size={11} /> RLS
+          </span>
+          <span className="flex items-center gap-1.5">
+            <Check size={11} /> {t("auth.trustAudit")}
+          </span>
+        </div>
+      </section>
+
+      {/* --------------------------------- auth form -------------------------------- */}
+      <section className="relative flex min-h-dvh flex-col px-6 pb-10 pt-4 lg:justify-center lg:px-10 xl:px-16">
+        <div className="mb-6 flex items-center justify-between lg:justify-end">
+          <div className="lg:hidden">
+            <LogoMark size={30} />
+          </div>
+          <LocaleTheme locale={locale} setLocale={setLocale} setTheme={setTheme} isDark={isDark} />
+        </div>
+
+        <div className="mx-auto w-full max-w-[400px] lg:mx-0">
+          <div className="mb-6 flex items-center gap-1 rounded-full border border-line/10 bg-sunken/60 p-1">
+            {(["signin", "signup"] as Mode[]).map((value) => (
+              <button
+                key={value}
+                type="button"
+                onClick={() => {
+                  setMode(value);
+                  setErrors({});
+                }}
+                className={cn(
+                  "relative flex-1 rounded-full px-4 py-2 text-xs font-semibold transition-colors",
+                  mode === value ? "text-brand-ink" : "text-muted hover:text-ink",
+                )}
+              >
+                {mode === value && (
+                  <motion.span
+                    layoutId="auth-mode"
+                    className="absolute inset-0 rounded-full bg-brand"
+                    transition={{ type: "spring", stiffness: 380, damping: 32 }}
+                  />
+                )}
+                <span className="relative">{value === "signin" ? t("auth.signIn") : t("auth.signUp")}</span>
+              </button>
+            ))}
+          </div>
+
+          <AnimatePresence mode="wait">
+            <motion.div
+              key={mode}
+              initial={{ opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -8 }}
+              transition={{ duration: 0.25 }}
+            >
+              <h2 className="font-display text-2xl font-semibold tracking-[-0.02em] text-ink">
+                {mode === "signin" ? t("auth.signInTitle") : t("auth.signUpTitle")}
+              </h2>
+              <p className="mt-1.5 text-xs leading-relaxed text-muted">
+                {mode === "signin" ? t("auth.signInSub") : t("auth.signUpSub")}
+              </p>
+
+              <form onSubmit={submit} className="mt-6 space-y-3.5" noValidate>
+                {mode === "signup" && (
+                  <div className="grid gap-3.5 sm:grid-cols-2">
+                    <Field label={t("auth.name")} error={errors.name}>
+                      <input
+                        className="field"
+                        value={name}
+                        onChange={(event) => setName(event.target.value)}
+                        placeholder={locale === "ar" ? "أدخل اسمك الكامل" : "Enter your full name"}
+                        autoComplete="name"
+                      />
+                    </Field>
+                    <Field label={t("auth.username")} error={errors.username}>
+                      <div className="relative">
+                        <span className="pointer-events-none absolute inset-y-0 start-3.5 flex items-center text-sm text-faint">
+                          @
+                        </span>
+                        <input
+                          className="field ps-8"
+                          value={username}
+                          onChange={(event) => setUsername(event.target.value)}
+                          placeholder="johndoe"
+                          autoComplete="username"
+                          dir="ltr"
+                        />
+                      </div>
+                    </Field>
+                  </div>
+                )}
+
+                <Field label={t("auth.email")} error={errors.email}>
+                  <input
+                    className="field"
+                    type="email"
+                    value={email}
+                    onChange={(event) => setEmail(event.target.value)}
+                    placeholder="you@example.com"
+                    autoComplete="email"
+                    dir="ltr"
+                  />
+                </Field>
+
+                <Field label={t("auth.password")} error={errors.password}>
+                  <div className="relative">
+                    <input
+                      className="field pe-11"
+                      type={reveal ? "text" : "password"}
+                      value={password}
+                      onChange={(event) => setPassword(event.target.value)}
+                      placeholder="••••••••"
+                      autoComplete={mode === "signin" ? "current-password" : "new-password"}
+                      dir="ltr"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setReveal((v) => !v)}
+                      aria-label={reveal ? "Hide password" : "Show password"}
+                      className="absolute inset-y-0 end-3.5 flex items-center text-faint transition hover:text-ink"
+                    >
+                      {reveal ? <EyeOff size={15} /> : <Eye size={15} />}
+                    </button>
+                  </div>
+                </Field>
+
+                {errors.form && (
+                  <p className="flex items-start gap-1.5 rounded-xl border border-rose/25 bg-rose/[0.06] px-3 py-2 text-[10.5px] font-medium leading-relaxed text-rose">
+                    <CircleAlert size={12} className="mt-px shrink-0" /> {errors.form}
+                  </p>
+                )}
+
+                {notice && (
+                  <p className="flex items-start gap-1.5 rounded-xl border border-amber/25 bg-amber/[0.06] px-3 py-2 text-[10.5px] font-medium leading-relaxed text-amber">
+                    <Check size={12} className="mt-px shrink-0" /> {notice}
+                  </p>
+                )}
+
+                <button type="submit" disabled={busy} className="btn-primary mt-1 w-full py-3 disabled:opacity-60">
+                  {busy ? t("auth.working") : mode === "signin" ? t("auth.signIn") : t("auth.signUp")}
+                  {!busy && <ArrowRight size={15} className="rtl:rotate-180" />}
+                </button>
+              </form>
+
+              {!cloudMode && (
+                <div className="my-5 flex items-center gap-3">
+                <span className="h-px flex-1 bg-line/10" />
+                <span className="text-[10px] font-medium uppercase tracking-[0.18em] text-faint">
+                  {t("auth.or")}
+                </span>
+                  <span className="h-px flex-1 bg-line/10" />
+                </div>
+              )}
+
+              {!cloudMode && (
+                <button type="button" onClick={enterDemo} className="btn-ghost w-full justify-between py-3.5 text-start">
+                <span className="flex items-center gap-2.5">
+                  <span className="flex h-7 w-7 items-center justify-center rounded-full bg-brand/15 text-brand">
+                    <Sparkles size={13} />
+                  </span>
+                  <span className="flex flex-col leading-tight">
+                    <span className="text-[12.5px] font-semibold text-ink">{t("auth.demoCta")}</span>
+                    <span className="text-[10.5px] font-normal text-faint">{t("auth.demoHint")}</span>
+                  </span>
+                </span>
+                  <ArrowRight size={14} className="text-faint rtl:rotate-180" />
+                </button>
+              )}
+
+              <p className="mt-5 text-center text-[10.5px] leading-relaxed text-faint">
+                {mode === "signin" ? t("auth.noAccount") : t("auth.haveAccount")}{" "}
+                <button
+                  type="button"
+                  onClick={() => setMode(mode === "signin" ? "signup" : "signin")}
+                  className="font-semibold text-brand hover:underline"
+                >
+                  {mode === "signin" ? t("auth.signUp") : t("auth.signIn")}
+                </button>
+              </p>
+            </motion.div>
+          </AnimatePresence>
+
+          <p className="mt-4 text-center text-[10px] leading-relaxed text-faint">
+            {cloudMode ? t("auth.cloudConnected") : t("auth.localMode")}
+          </p>
+
+          <p className="mt-3 border-t border-line/10 pt-4 text-center text-[10px] leading-relaxed text-faint">
+            {t("auth.terms")}
+          </p>
+        </div>
+      </section>
+    </div>
+  );
+}
+
+function LocaleTheme({
+  locale,
+  setLocale,
+  setTheme,
+  isDark,
+}: {
+  locale: Locale;
+  setLocale: (next: Locale) => void;
+  setTheme: (next: "dark" | "light" | "system") => void;
+  isDark: boolean;
+}) {
+  return (
+    <div className="flex items-center gap-2">
+      <Segmented
+        size="sm"
+        value={locale}
+        onChange={(next) => setLocale(next)}
+        options={[
+          { value: "en", label: "EN" },
+          { value: "ar", label: "ع" },
+        ]}
+      />
+      <IconButton
+        label="Toggle theme"
+        onClick={() => setTheme(isDark ? "light" : "dark")}
+        className="h-8 w-8"
+      >
+        {isDark ? <Sun size={14} /> : <Moon size={14} />}
+      </IconButton>
+    </div>
+  );
+}
+
+function LedgerPreview({ t, locale }: { t: (key: "auth.previewTitle" | "auth.previewGroup" | "auth.previewBill" | "auth.previewSettle" | "auth.previewRound") => string; locale: Locale }) {
+  return (
+    <motion.div
+      initial={{ opacity: 0, y: 18 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ delay: 0.4, duration: 0.7, ease: [0.22, 1, 0.36, 1] }}
+      className="relative max-w-md"
+    >
+      <div className="card overflow-hidden p-4">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2 text-[11px] font-medium text-muted">
+            <span className="flex h-6 w-6 items-center justify-center rounded-lg bg-raised text-xs">🏠</span>
+            {t("auth.previewGroup")}
+          </div>
+          <Badge tone="positive" dot>
+            +{formatMoney(320.4, "EGP", locale)}
+          </Badge>
+        </div>
+        <div className="mt-3 space-y-2.5">
+          <div className="flex items-center justify-between rounded-xl border border-line/10 bg-sunken/50 px-3 py-2">
+            <div className="flex items-center gap-2">
+              <Avatar name="Layla Hassan" tone="rose" size="xs" />
+              <div className="leading-tight">
+                <p className="text-[11px] font-medium text-ink">{t("auth.previewBill")}</p>
+                <p className="text-[9.5px] text-faint">E£742.85 · 3-way</p>
+              </div>
+            </div>
+            <span className="text-[11px] font-semibold tabular-nums text-ink">
+              {formatMoney(247.7, "EGP", locale)}
+            </span>
+          </div>
+          <div className="flex items-center justify-between rounded-xl border border-brand/20 bg-brand/[0.07] px-3 py-2">
+            <div className="flex items-center gap-2">
+              <Avatar name="Omar Khaled" tone="violet" size="xs" />
+              <p className="text-[11px] font-medium text-ink">{t("auth.previewSettle")}</p>
+            </div>
+            <span className="flex h-5 w-5 items-center justify-center rounded-full bg-amber/15 text-amber">
+              <Lock size={10} />
+            </span>
+          </div>
+        </div>
+        <div className="mt-3 flex items-center justify-between border-t border-line/10 pt-2.5">
+          <span className="flex items-center gap-1.5 text-[9.5px] font-medium text-faint">
+            <Scale size={10} /> {t("auth.previewRound")}
+          </span>
+          <span className="flex items-center gap-1.5 text-[9.5px] font-medium text-jade">
+            <Check size={10} /> balance 0.00
+          </span>
+        </div>
+      </div>
+      <motion.div
+        animate={{ y: [0, -5, 0] }}
+        transition={{ duration: 5, repeat: Infinity, ease: "easeInOut" }}
+        className="absolute -end-3 -top-4 hidden rounded-xl border border-line/15 bg-raised/90 px-2.5 py-1.5 text-[9.5px] font-medium text-muted shadow-lift backdrop-blur sm:block"
+      >
+        {t("auth.previewTitle")}
+      </motion.div>
+    </motion.div>
+  );
+}

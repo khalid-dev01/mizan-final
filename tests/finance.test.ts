@@ -1,0 +1,220 @@
+import { describe, expect, it } from "vitest";
+import {
+  ceilToTenth,
+  computeBalances,
+  debtReason,
+  round2,
+  simplifyDebts,
+  splitEqually,
+  sumShares,
+} from "../lib/finance";
+import type { Expense, Settlement } from "../lib/types";
+
+const expense = (
+  id: string,
+  paidBy: string,
+  amount: number,
+  shares: [string, number][],
+): Pick<Expense, "id" | "paidBy" | "amount" | "shares" | "participants" | "title" | "date"> => ({
+  id,
+  paidBy,
+  amount,
+  shares: shares.map(([userId, value]) => ({ userId, amount: value })),
+  participants: shares.map(([userId]) => userId),
+  title: `expense ${id}`,
+  date: "2026-11-01T12:00:00.000Z",
+});
+
+const settlement = (
+  from: string,
+  to: string,
+  amount: number,
+  status: Settlement["status"] = "confirmed",
+): Pick<Settlement, "from" | "to" | "amount" | "status"> => ({ from, to, amount, status });
+
+describe("ceilToTenth", () => {
+  it("rounds up to one decimal, never down", () => {
+    expect(ceilToTenth(247.7)).toBe(247.7);
+    expect(ceilToTenth(247.61)).toBe(247.7);
+    expect(ceilToTenth(247.71)).toBe(247.8);
+    expect(ceilToTenth(8.325)).toBe(8.4);
+  });
+
+  it("leaves exact tenths alone despite float noise", () => {
+    expect(ceilToTenth(0.3)).toBe(0.3);
+    expect(ceilToTenth(86.7)).toBe(86.7);
+    expect(ceilToTenth(10)).toBe(10);
+    expect(ceilToTenth(0.1 + 0.2)).toBe(0.3);
+  });
+
+  it("rounds tiny positive values up to 0.1 and zero stays zero", () => {
+    expect(ceilToTenth(0.001)).toBe(0.1);
+    expect(ceilToTenth(0)).toBe(0);
+  });
+
+  it("never pre-rounds sub-cent fractions down (matches mizan_share)", () => {
+    // 1000.01 / 4 = 250.0025 — rounding to cents first would lose the ceiling.
+    expect(ceilToTenth(250.0025)).toBe(250.1);
+    expect(ceilToTenth(1000.01 / 4)).toBe(250.1);
+  });
+});
+
+describe("splitEqually", () => {
+  it("rounds every non-payer share up and lets the payer absorb the delta", () => {
+    const { shares, perHead, roundingDelta } = splitEqually(100, ["a", "b", "c"], "a");
+
+    expect(perHead).toBe(33.4);
+    expect(roundingDelta).toBe(0.2);
+    expect(shares).toEqual([
+      { userId: "a", amount: 33.2 },
+      { userId: "b", amount: 33.4 },
+      { userId: "c", amount: 33.4 },
+    ]);
+    expect(sumShares(shares)).toBe(100);
+  });
+
+  it("reproduces the schema example: 742.85 split three ways", () => {
+    const { shares, perHead } = splitEqually(742.85, ["yousef", "omar", "layla"], "yousef");
+
+    expect(perHead).toBe(247.7);
+    expect(shares.find((s) => s.userId === "yousef")?.amount).toBe(247.45);
+    expect(sumShares(shares)).toBe(742.85);
+  });
+
+  it("keeps the ledger exact across awkward totals", () => {
+    const totals = [1, 9.99, 33.3, 99.95, 1_000.01];
+    for (const total of totals) {
+      const { shares, roundingDelta } = splitEqually(total, ["a", "b", "c", "d"], "b");
+      expect(sumShares(shares)).toBe(round2(total));
+      expect(roundingDelta).toBeGreaterThanOrEqual(0);
+      expect(roundingDelta).toBeLessThan(0.4);
+    }
+  });
+
+  it("charges the full ceiling share to everyone when the payer is not participating", () => {
+    const { shares, perHead, roundingDelta } = splitEqually(10, ["a", "b"], "z");
+
+    expect(perHead).toBe(5);
+    expect(roundingDelta).toBe(0);
+    expect(shares).toEqual([
+      { userId: "a", amount: 5 },
+      { userId: "b", amount: 5 },
+    ]);
+  });
+
+  it("falls back to the payer when no participants are supplied", () => {
+    const { shares, perHead, roundingDelta } = splitEqually(20, [], "solo");
+
+    expect(perHead).toBe(20);
+    expect(roundingDelta).toBe(0);
+    expect(shares).toEqual([{ userId: "solo", amount: 20 }]);
+  });
+
+  it("does not add a rounding delta for exact divisions", () => {
+    const { shares, roundingDelta } = splitEqually(90, ["a", "b", "c"], "a");
+    expect(roundingDelta).toBe(0);
+    expect(shares.every((share) => share.amount === 30)).toBe(true);
+  });
+});
+
+describe("computeBalances", () => {
+  it("nets paid minus owed and sums to zero", () => {
+    const balances = computeBalances(
+      [
+        expense("e1", "a", 100, [
+          ["a", 33.2],
+          ["b", 33.4],
+          ["c", 33.4],
+        ]),
+        expense("e2", "b", 50, [
+          ["a", 25],
+          ["b", 25],
+        ]),
+      ],
+      [],
+    );
+
+    expect(balances).toEqual({ a: 41.8, b: -8.4, c: -33.4 });
+    expect(Object.values(balances).reduce((sum, value) => sum + value, 0)).toBeCloseTo(0, 6);
+  });
+
+  it("applies only confirmed settlements", () => {
+    const expenses = [expense("e1", "a", 100, [["a", 50], ["b", 50]])];
+
+    const pending = computeBalances(expenses, [settlement("b", "a", 50, "pending")]);
+    expect(pending).toEqual({ a: 50, b: -50 });
+
+    const declined = computeBalances(expenses, [settlement("b", "a", 50, "declined")]);
+    expect(declined).toEqual({ a: 50, b: -50 });
+
+    const confirmed = computeBalances(expenses, [settlement("b", "a", 50, "confirmed")]);
+    expect(confirmed).toEqual({ a: 0, b: 0 });
+  });
+
+  it("keeps a real ledger balanced after ceiling rounding", () => {
+    const entries = [
+      expense("rent", "yousef", 742.85, [
+        ["yousef", 247.45],
+        ["omar", 247.7],
+        ["layla", 247.7],
+      ]),
+      expense("internet", "layla", 260.1, [
+        ["yousef", 86.7],
+        ["omar", 86.7],
+        ["layla", 86.7],
+      ]),
+    ];
+    const balances = computeBalances(entries, [settlement("omar", "yousef", 120, "confirmed")]);
+
+    expect(round2(Object.values(balances).reduce((sum, value) => sum + value, 0))).toBeCloseTo(0, 6);
+  });
+});
+
+describe("simplifyDebts", () => {
+  it("clears every balance with no more transfers than members", () => {
+    const balances = { a: 50, b: -30, c: -20 };
+    const transfers = simplifyDebts(balances);
+
+    const after: Record<string, number> = { ...balances };
+    for (const transfer of transfers) {
+      after[transfer.from] = round2(after[transfer.from] + transfer.amount);
+      after[transfer.to] = round2(after[transfer.to] - transfer.amount);
+    }
+
+    expect(transfers.length).toBe(2);
+    expect(transfers.every((transfer) => transfer.amount > 0)).toBe(true);
+    expect(transfers.every((transfer) => transfer.from !== transfer.to)).toBe(true);
+    expect(Object.values(after).every((value) => Math.abs(value) < 0.01)).toBe(true);
+  });
+
+  it("merges multiple creditors and debtors greedily", () => {
+    const transfers = simplifyDebts({ a: -60, b: -40, c: 70, d: 30 });
+
+    expect(transfers).toHaveLength(3);
+    expect(transfers.reduce((sum, transfer) => sum + transfer.amount, 0)).toBe(100);
+  });
+
+  it("returns nothing for a settled ledger", () => {
+    expect(simplifyDebts({ a: 0, b: 0.001, c: -0.002 })).toEqual([]);
+  });
+});
+
+describe("debtReason", () => {
+  it("points at the latest bill the creditor paid for the debtor", () => {
+    const entries = [
+      { ...expense("old", "a", 10, [["a", 5], ["b", 5]]), title: "Old bill" },
+      { ...expense("new", "a", 12, [["a", 6], ["b", 6]]), title: "New bill" },
+      { ...expense("other", "c", 8, [["c", 4], ["b", 4]]), title: "Other payer" },
+    ].map((entry, index) => ({
+      ...entry,
+      date: `2026-11-0${index + 1}T12:00:00.000Z`,
+    }));
+
+    expect(debtReason(entries, "b", "a")).toEqual({
+      title: "New bill",
+      date: "2026-11-02T12:00:00.000Z",
+      expenseId: "new",
+    });
+    expect(debtReason(entries, "a", "c")).toBeNull();
+  });
+});

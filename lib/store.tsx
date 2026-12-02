@@ -1,0 +1,1581 @@
+"use client";
+
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import { fetchLiveRates, convert, SEED_RATES } from "./currency";
+import { computeBalances, round2, splitEqually } from "./finance";
+import { translate, type TKey } from "./i18n";
+import { createSeedData, DIRECTORY, ME, type MizanData } from "./seed";
+import { isCloudConfigured } from "./supabase/config";
+
+type CloudApi = typeof import("./supabase/api");
+let apiPromise: Promise<CloudApi> | null = null;
+/** The Supabase SDK only loads when cloud mode actually needs it. */
+const cloudApi = (): Promise<CloudApi> => (apiPromise ??= import("./supabase/api"));
+import type {
+  AppNotification,
+  AuditAction,
+  AuditEntity,
+  AuditEntry,
+  Budget,
+  CategoryId,
+  CurrencyCode,
+  DirectoryUser,
+  Expense,
+  FxState,
+  Group,
+  GroupMember,
+  Locale,
+  PersonalTxn,
+  Preferences,
+  Profile,
+  ReceiptPolicy,
+  Settlement,
+  ThemeMode,
+} from "./types";
+import { uid } from "./utils";
+
+const STORAGE_KEY = "mizan.state.v2";
+const PREFS_KEY = "mizan.prefs.v1";
+
+const describeError = (error: unknown): string =>
+  error instanceof Error ? error.message : typeof error === "string" ? error : "Unexpected error";
+
+export interface Toast {
+  id: string;
+  message: string;
+  tone: "success" | "info" | "warn";
+}
+
+export interface Session {
+  signedIn: boolean;
+  email: string | null;
+  mode: "demo" | "cloud";
+}
+
+export interface AuthResult {
+  ok: boolean;
+  /** Supabase sent a confirmation email, so no session exists yet. */
+  needsConfirmation?: boolean;
+  /** Profile state straight from the database after sign-in. */
+  onboarded?: boolean;
+  error?: string;
+}
+
+export interface MizanState extends MizanData {
+  session: Session;
+  preferences: Preferences;
+  fx: FxState;
+}
+
+export interface NewExpenseInput {
+  groupId: string;
+  title: string;
+  description: string;
+  category: CategoryId;
+  amount: number;
+  paidBy: string;
+  participants: string[];
+  date: string;
+  receiptName: string | null;
+  deductPersonal: boolean;
+  /** Only uploaded in cloud mode; demo keeps the filename locally. */
+  receiptFile?: File | null;
+}
+
+export interface NewPersonalInput {
+  type: "income" | "expense";
+  amount: number;
+  currency: CurrencyCode;
+  category: CategoryId;
+  note: string;
+  date: string;
+}
+
+export interface NewGroupInput {
+  name: string;
+  emoji: string;
+  currency: CurrencyCode;
+  receiptPolicy: ReceiptPolicy;
+  description?: string;
+}
+
+export interface QuickAddPreset {
+  tab: "expense" | "income" | "group";
+  groupId?: string;
+  editExpenseId?: string;
+}
+
+interface ActionResult {
+  ok: boolean;
+  reason?: "admin" | "blocked" | "invalid-code" | "already-member" | "amount" | "not-found";
+  id?: string;
+}
+
+export interface MizanContextValue {
+  state: MizanState;
+  hydrated: boolean;
+  locale: Locale;
+  dir: "rtl" | "ltr";
+  t: (key: TKey, vars?: Record<string, string | number>) => string;
+  toasts: Toast[];
+  quickAdd: QuickAddPreset | null;
+  notificationsOpen: boolean;
+  pinUnlocked: boolean;
+  unreadCount: number;
+  signIn: (email: string, password?: string) => Promise<AuthResult>;
+  signUp: (input: { email: string; password: string; name: string; username: string }) => Promise<AuthResult>;
+  signOut: () => Promise<void>;
+  authBusy: boolean;
+  /** Real Supabase project configured in .env.local. */
+  cloudMode: boolean;
+  completeOnboarding: (input: {
+    name: string;
+    username: string;
+    baseCurrency: CurrencyCode;
+    avatarTone: string;
+  }) => void;
+  updateProfile: (patch: Partial<Pick<Profile, "name" | "username" | "avatarTone" | "avatarUrl" | "email">>) => void;
+  setLocale: (locale: Locale) => void;
+  setTheme: (theme: ThemeMode) => void;
+  setNotificationsEnabled: (enabled: boolean) => void;
+  setBaseCurrency: (code: CurrencyCode) => void;
+  setPin: (pin: string | null) => void;
+  unlockPin: (pin: string) => boolean;
+  lockWallet: () => void;
+  addPersonalTxn: (input: NewPersonalInput) => void;
+  addExpense: (input: NewExpenseInput) => ActionResult;
+  updateExpense: (id: string, input: NewExpenseInput) => ActionResult;
+  createGroup: (input: NewGroupInput) => Promise<ActionResult>;
+  joinGroup: (code: string) => Promise<ActionResult>;
+  inviteMember: (groupId: string, user: DirectoryUser) => ActionResult;
+  setMemberStatus: (groupId: string, userId: string, status: "active" | "paused") => ActionResult;
+  removeMember: (groupId: string, userId: string) => ActionResult;
+  setReceiptPolicy: (groupId: string, policy: ReceiptPolicy) => ActionResult;
+  requestSettlement: (input: { groupId: string; from: string; to: string; amount: number; note: string }) => ActionResult;
+  confirmSettlement: (id: string) => void;
+  declineSettlement: (id: string) => void;
+  markNotificationsRead: () => void;
+  markNotificationRead: (id: string) => void;
+  toast: (message: string, tone?: Toast["tone"]) => void;
+  openQuickAdd: (preset?: QuickAddPreset) => void;
+  closeQuickAdd: () => void;
+  setNotificationsOpen: (open: boolean) => void;
+  resetDemo: () => void;
+  directory: DirectoryUser[];
+  convert: (amount: number, from: CurrencyCode, to: CurrencyCode) => number;
+  groupBalances: (groupId: string) => Record<string, number>;
+  personalBalance: () => Record<string, number>;
+}
+
+const defaultFx: FxState = {
+  rates: { ...SEED_RATES },
+  updatedAt: new Date().toISOString(),
+  source: "seeded",
+  loading: true,
+};
+
+function initState(): MizanState {
+  const seed = createSeedData();
+  return {
+    ...seed,
+    session: { signedIn: false, email: null, mode: "demo" },
+    preferences: { locale: "en", theme: "dark", notifications: true },
+    fx: defaultFx,
+  };
+}
+
+const MizanContext = createContext<MizanContextValue | null>(null);
+
+export function MizanProvider({ children }: { children: ReactNode }) {
+  const [state, setState] = useState<MizanState>(initState);
+  const [hydrated, setHydrated] = useState(false);
+  const [toasts, setToasts] = useState<Toast[]>([]);
+  const [quickAdd, setQuickAdd] = useState<QuickAddPreset | null>(null);
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [pinUnlocked, setPinUnlocked] = useState(false);
+  const [directory, setDirectory] = useState<DirectoryUser[]>(DIRECTORY);
+  const [authBusy, setAuthBusy] = useState(false);
+  const fxAttempted = useRef(false);
+  const refreshTimer = useRef<number | null>(null);
+  const ratesRef = useRef(state.fx.rates);
+  ratesRef.current = state.fx.rates;
+  const cloudMode = isCloudConfigured;
+
+  /* ---------------------------------- hydrate --------------------------------- */
+  useEffect(() => {
+    try {
+      if (cloudMode) {
+        // In cloud mode only device preferences and the device PIN live locally.
+        const raw = window.localStorage.getItem(PREFS_KEY);
+        const parsed = raw
+          ? (JSON.parse(raw) as { preferences?: Preferences; pin?: string | null })
+          : null;
+        setState((prev) => ({
+          ...prev,
+          preferences: { ...prev.preferences, ...(parsed?.preferences ?? {}) },
+          profile: { ...prev.profile, pin: parsed?.pin ?? null, pinEnabled: Boolean(parsed?.pin) },
+          session: { signedIn: false, email: null, mode: "cloud" },
+        }));
+      } else {
+        const raw = window.localStorage.getItem(STORAGE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw) as Partial<MizanState>;
+          if (parsed.profile && parsed.groups && parsed.expenses) {
+            setState((prev) => ({
+              ...prev,
+              ...parsed,
+              fx: { ...(parsed.fx ?? defaultFx), loading: false },
+              profile: { ...prev.profile, ...parsed.profile },
+              session: { ...prev.session, ...(parsed.session ?? {}) },
+              preferences: { ...prev.preferences, ...(parsed.preferences ?? {}) },
+            }));
+          }
+        }
+      }
+    } catch {
+      /* corrupt or unavailable storage — seeded state is the fallback */
+    }
+    setHydrated(true);
+  }, [cloudMode]);
+
+  /* --------------------------------- persist --------------------------------- */
+  useEffect(() => {
+    if (!hydrated) return;
+    try {
+      if (cloudMode) {
+        window.localStorage.setItem(
+          PREFS_KEY,
+          JSON.stringify({ preferences: state.preferences, pin: state.profile.pin }),
+        );
+      } else {
+        window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      }
+    } catch {
+      /* quota errors should never break the UI */
+    }
+  }, [state, hydrated, cloudMode]);
+
+  /* ------------------------------ live FX rates ------------------------------ */
+  useEffect(() => {
+    if (!hydrated || fxAttempted.current) return;
+    fxAttempted.current = true;
+    let cancelled = false;
+    void fetchLiveRates("USD").then((live) => {
+      if (cancelled) return;
+      setState((prev) => ({
+        ...prev,
+        fx: live
+          ? { rates: live.rates, updatedAt: live.updatedAt, source: "live", loading: false }
+          : { ...prev.fx, source: prev.fx.source, loading: false },
+      }));
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [hydrated]);
+
+  /* --------------------------- document-level theme -------------------------- */
+  useEffect(() => {
+    const root = document.documentElement;
+    const media = window.matchMedia("(prefers-color-scheme: light)");
+    const apply = () => {
+      const wantsLight =
+        state.preferences.theme === "light" ||
+        (state.preferences.theme === "system" && media.matches);
+      root.classList.toggle("light", wantsLight);
+      const meta = document.querySelector('meta[name="theme-color"]');
+      if (meta) meta.setAttribute("content", wantsLight ? "#f4f6f8" : "#06090e");
+    };
+    apply();
+    media.addEventListener("change", apply);
+    return () => media.removeEventListener("change", apply);
+  }, [state.preferences.theme]);
+
+  useEffect(() => {
+    const root = document.documentElement;
+    root.lang = state.preferences.locale;
+    root.dir = state.preferences.locale === "ar" ? "rtl" : "ltr";
+  }, [state.preferences.locale]);
+
+  const t = useCallback(
+    (key: TKey, vars?: Record<string, string | number>) =>
+      translate(key, state.preferences.locale, vars),
+    [state.preferences.locale],
+  );
+
+  const locale = state.preferences.locale;
+  const dir = locale === "ar" ? "rtl" : "ltr";
+
+  const toast = useCallback((message: string, tone: Toast["tone"] = "success") => {
+    const id = uid("toast");
+    setToasts((prev) => [...prev.slice(-2), { id, message, tone }]);
+    window.setTimeout(() => {
+      setToasts((prev) => prev.filter((item) => item.id !== id));
+    }, 3800);
+  }, []);
+
+  /* ------------------------------ cloud workspace ----------------------------- */
+  const refreshFromCloud = useCallback(
+    async (silent = false): Promise<boolean | undefined> => {
+      if (!cloudMode) return undefined;
+      try {
+        const api = await cloudApi();
+        const { data, directory: people } = await api.fetchWorkspace(ratesRef.current);
+        setDirectory(people);
+        setState((prev) => ({
+          ...data,
+          profile: {
+            ...data.profile,
+            // The wallet PIN is device-local and never leaves this browser.
+            pin: prev.profile.pin,
+            pinEnabled: Boolean(prev.profile.pin),
+          },
+          session: { signedIn: true, email: data.profile.email, mode: "cloud" },
+          preferences: prev.preferences,
+          fx: prev.fx,
+        }));
+        return data.profile.onboarded;
+      } catch (error) {
+        if (!silent) toast(describeError(error), "warn");
+        const user = await cloudApi()
+          .then((api) => api.currentUser())
+          .catch(() => null);
+        if (!user) {
+          setState((prev) => ({
+            ...prev,
+            session: { signedIn: false, email: null, mode: "cloud" },
+          }));
+        }
+      }
+    },
+    [cloudMode, toast],
+  );
+
+  /** Runs a cloud mutation, reloads the workspace, and surfaces failures. */
+  const syncCloud = useCallback(
+    (task: (api: CloudApi) => Promise<unknown>, refresh = true) => {
+      if (!cloudMode) return;
+      void (async () => {
+        try {
+          const api = await cloudApi();
+          await task(api);
+          if (refresh) await refreshFromCloud(true);
+        } catch (error) {
+          toast(describeError(error), "warn");
+        }
+      })();
+    },
+    [cloudMode, refreshFromCloud, toast],
+  );
+
+  useEffect(() => {
+    if (!hydrated || !cloudMode) return;
+    let cancelled = false;
+    let unsubscribe: (() => void) | null = null;
+    void (async () => {
+      const api = await cloudApi();
+      if (cancelled) return;
+      const user = await api.currentUser().catch(() => null);
+      if (cancelled) return;
+      if (!user) {
+        setState((prev) => ({ ...prev, session: { signedIn: false, email: null, mode: "cloud" } }));
+      } else {
+        await refreshFromCloud(true);
+      }
+      if (cancelled) return;
+      unsubscribe = api.onAuthChange((signedIn) => {
+        if (signedIn) void refreshFromCloud(true);
+        else
+          setState((prev) => ({ ...prev, session: { signedIn: false, email: null, mode: "cloud" } }));
+      });
+    })();
+
+    return () => {
+      cancelled = true;
+      unsubscribe?.();
+    };
+  }, [hydrated, cloudMode, refreshFromCloud]);
+
+  // Realtime keeps every member's view converged; writes stay server-authoritative.
+  useEffect(() => {
+    if (!cloudMode || !state.session.signedIn || state.session.mode !== "cloud") return;
+    let unsubscribe: (() => void) | null = null;
+    let cancelled = false;
+
+    void cloudApi().then((api) => {
+      if (cancelled) return;
+      unsubscribe = api.subscribeToWorkspace(() => {
+        if (refreshTimer.current) return;
+        refreshTimer.current = window.setTimeout(() => {
+          refreshTimer.current = null;
+          void refreshFromCloud(true);
+        }, 900);
+      });
+    });
+
+    return () => {
+      cancelled = true;
+      unsubscribe?.();
+      if (refreshTimer.current) {
+        window.clearTimeout(refreshTimer.current);
+        refreshTimer.current = null;
+      }
+    };
+  }, [cloudMode, state.session.signedIn, state.session.mode, refreshFromCloud]);
+
+  const convertMoney = useCallback(
+    (amount: number, from: CurrencyCode, to: CurrencyCode) =>
+      convert(amount, from, to, state.fx.rates),
+    [state.fx.rates],
+  );
+
+  /* -------------------------------- audit utils ------------------------------- */
+  const makeAudit = useCallback(
+    (input: {
+      groupId: string;
+      entity: AuditEntity;
+      entityId: string;
+      action: AuditAction;
+      actorId: string;
+      actorName: string;
+      summary: string;
+      before?: unknown;
+      after?: unknown;
+    }): AuditEntry => ({
+      id: uid("aud"),
+      groupId: input.groupId,
+      entity: input.entity,
+      entityId: input.entityId,
+      action: input.action,
+      actorId: input.actorId,
+      actorName: input.actorName,
+      at: new Date().toISOString(),
+      summary: input.summary,
+      before: input.before ? JSON.stringify(input.before) : null,
+      after: input.after ? JSON.stringify(input.after) : null,
+    }),
+    [],
+  );
+
+  const makeNotification = useCallback(
+    (input: Omit<AppNotification, "id" | "at" | "read">): AppNotification => ({
+      id: uid("ntf"),
+      at: new Date().toISOString(),
+      read: false,
+      ...input,
+    }),
+    [],
+  );
+
+  const memberName = useCallback(
+    (groupId: string, userId: string) => {
+      const group = state.groups.find((g) => g.id === groupId);
+      return group?.members.find((m) => m.userId === userId)?.name ?? "Member";
+    },
+    [state.groups],
+  );
+
+  /* ---------------------------------- session --------------------------------- */
+  const signIn = useCallback<MizanContextValue["signIn"]>(
+    async (email, password) => {
+      if (!cloudMode) {
+        setState((prev) => ({
+          ...prev,
+          session: { signedIn: true, email: email || prev.profile.email, mode: "demo" },
+        }));
+        return { ok: true };
+      }
+      if (!password) return { ok: false, error: "Password required." };
+      setAuthBusy(true);
+      try {
+        const api = await cloudApi();
+        await api.signInCloud(email.trim(), password);
+        const onboarded = await refreshFromCloud(true);
+        return { ok: true, onboarded };
+      } catch (error) {
+        return { ok: false, error: describeError(error) };
+      } finally {
+        setAuthBusy(false);
+      }
+    },
+    [cloudMode, refreshFromCloud],
+  );
+
+  const signUp = useCallback<MizanContextValue["signUp"]>(
+    async (input) => {
+      if (!cloudMode) {
+        setState((prev) => ({
+          ...prev,
+          profile: { ...prev.profile, name: input.name, username: input.username },
+          session: { signedIn: true, email: input.email, mode: "demo" },
+        }));
+        return { ok: true };
+      }
+      setAuthBusy(true);
+      try {
+        const api = await cloudApi();
+        const needsConfirmation = await api.signUpCloud(input);
+        if (needsConfirmation) return { ok: true, needsConfirmation: true };
+        await refreshFromCloud(true);
+        return { ok: true };
+      } catch (error) {
+        return { ok: false, error: describeError(error) };
+      } finally {
+        setAuthBusy(false);
+      }
+    },
+    [cloudMode, refreshFromCloud],
+  );
+
+  const signOut = useCallback(async () => {
+    if (cloudMode) {
+      try {
+        const api = await cloudApi();
+        await api.signOutCloud();
+      } catch {
+        /* the local session is cleared regardless */
+      }
+    }
+    setPinUnlocked(false);
+    setQuickAdd(null);
+    setState((prev) => ({
+      ...prev,
+      session: { signedIn: false, email: null, mode: cloudMode ? "cloud" : "demo" },
+    }));
+  }, [cloudMode]);
+
+  const completeOnboarding = useCallback<MizanContextValue["completeOnboarding"]>((input) => {
+    setState((prev) => ({
+      ...prev,
+      profile: {
+        ...prev.profile,
+        name: input.name.trim() || prev.profile.name,
+        username: input.username.trim().replace(/^@/, "").toLowerCase() || prev.profile.username,
+        baseCurrency: input.baseCurrency,
+        avatarTone: input.avatarTone,
+        onboarded: true,
+      },
+      groups: prev.groups.map((group) => ({
+        ...group,
+        members: group.members.map((member) =>
+          member.userId === prev.profile.id
+            ? { ...member, name: input.name.trim() || member.name, username: input.username.trim().replace(/^@/, "") || member.username }
+            : member,
+        ),
+      })),
+    }));
+
+    syncCloud(
+      (api) =>
+        api.saveProfile({
+          name: input.name.trim(),
+          username: input.username.trim().replace(/^@/, "").toLowerCase(),
+          baseCurrency: input.baseCurrency,
+          avatarTone: input.avatarTone,
+          onboarded: true,
+        }),
+      false,
+    );
+  }, [syncCloud]);
+
+  const updateProfile = useCallback<MizanContextValue["updateProfile"]>((patch) => {
+    setState((prev) => {
+      const nextProfile = { ...prev.profile, ...patch };
+      return {
+        ...prev,
+        profile: nextProfile,
+        groups: prev.groups.map((group) => ({
+          ...group,
+          members: group.members.map((member) =>
+            member.userId === prev.profile.id
+              ? {
+                  ...member,
+                  name: nextProfile.name,
+                  username: nextProfile.username,
+                  avatarTone: nextProfile.avatarTone,
+                  avatarUrl: nextProfile.avatarUrl,
+                }
+              : member,
+          ),
+                    })),
+      };
+    });
+
+    syncCloud(
+      (api) =>
+        api.saveProfile({
+          name: patch.name,
+          username: patch.username,
+          email: patch.email,
+          avatarUrl: patch.avatarUrl,
+          avatarTone: patch.avatarTone,
+        }),
+      false,
+    );
+  }, [syncCloud]);
+
+  /* -------------------------------- preferences ------------------------------- */
+  const setLocale = useCallback((next: Locale) => {
+    setState((prev) => ({ ...prev, preferences: { ...prev.preferences, locale: next } }));
+  }, []);
+
+  const setTheme = useCallback((theme: ThemeMode) => {
+    setState((prev) => ({ ...prev, preferences: { ...prev.preferences, theme } }));
+  }, []);
+
+  const setNotificationsEnabled = useCallback((enabled: boolean) => {
+    setState((prev) => ({
+      ...prev,
+      preferences: { ...prev.preferences, notifications: enabled },
+    }));
+  }, []);
+
+  const setBaseCurrency = useCallback((code: CurrencyCode) => {
+    setState((prev) => ({
+      ...prev,
+      profile: { ...prev.profile, baseCurrency: code },
+    }));
+
+    if (cloudMode) {
+      void (async () => {
+        const api = await cloudApi();
+        await api.saveProfile({ baseCurrency: code });
+        await refreshFromCloud(true);
+      })().catch((error) => toast(describeError(error), "warn"));
+    }
+  }, [cloudMode, refreshFromCloud, toast]);
+
+  /* ------------------------------------ PIN ----------------------------------- */
+  const setPin = useCallback((pin: string | null) => {
+    setState((prev) => ({
+      ...prev,
+      profile: { ...prev.profile, pin, pinEnabled: Boolean(pin) },
+    }));
+    if (pin) setPinUnlocked(true);
+  }, []);
+
+  const unlockPin = useCallback(
+    (pin: string) => {
+      const matches = state.profile.pin === pin;
+      if (matches) setPinUnlocked(true);
+      return matches;
+    },
+    [state.profile.pin],
+  );
+
+  const lockWallet = useCallback(() => setPinUnlocked(false), []);
+
+  /* ------------------------------ group balances ------------------------------ */
+  const groupBalances = useCallback<MizanContextValue["groupBalances"]>(
+    (groupId) => {
+      const expenses = state.expenses.filter((e) => e.groupId === groupId);
+      const settlements = state.settlements.filter((s) => s.groupId === groupId);
+      return computeBalances(expenses, settlements);
+    },
+    [state.expenses, state.settlements],
+  );
+
+  // Wallets never convert: each currency keeps its own running balance.
+  const personalBalance = useCallback(() => {
+    const balances: Record<string, number> = {};
+    for (const txn of state.personal) {
+      const sign = txn.type === "income" ? 1 : -1;
+      balances[txn.currency] = round2((balances[txn.currency] ?? 0) + txn.amount * sign);
+    }
+    return balances;
+  }, [state.personal]);
+
+  /* ------------------------------- personal txns ------------------------------ */
+  const addPersonalTxn = useCallback<MizanContextValue["addPersonalTxn"]>(
+    (input) => {
+      const txn: PersonalTxn = {
+        id: cloudMode ? crypto.randomUUID() : uid("ptx"),
+        type: input.type,
+        amount: round2(input.amount),
+        currency: input.currency,
+        baseAmount: round2(input.amount),
+        category: input.category,
+        note: input.note.trim() || (input.type === "income" ? "Income" : "Expense"),
+        date: input.date || new Date().toISOString(),
+        source: "manual",
+      };
+
+      setState((prev) => ({ ...prev, personal: [txn, ...prev.personal] }));
+
+      syncCloud((api) => api.insertPersonalTxn(txn, state.profile.baseCurrency));
+    },
+    [state.fx.rates, state.profile.baseCurrency, syncCloud],
+  );
+
+  /* --------------------------------- expenses --------------------------------- */
+  const addExpense = useCallback<MizanContextValue["addExpense"]>(
+    (input) => {
+      const group = state.groups.find((g) => g.id === input.groupId);
+      if (!group) return { ok: false, reason: "not-found" };
+      if (!(input.amount > 0)) return { ok: false, reason: "amount" };
+      if (input.participants.length === 0) return { ok: false, reason: "amount" };
+
+      const id = cloudMode ? crypto.randomUUID() : uid("exp");
+      const { shares, roundingDelta } = splitEqually(input.amount, input.participants, input.paidBy);
+      const expense: Expense = {
+        id,
+        groupId: group.id,
+        title: input.title.trim(),
+        description: input.description.trim(),
+        category: input.category,
+        amount: round2(input.amount),
+        currency: group.currency,
+        paidBy: input.paidBy,
+        participants: input.participants,
+        shares,
+        roundingDelta,
+        date: input.date,
+        createdAt: new Date().toISOString(),
+        receiptName: input.receiptName,
+        receiptUrl: input.receiptName && !cloudMode ? `${group.id}/${input.receiptName}` : null,
+        receiptPath: input.receiptName ? `${group.id}/${id}/${input.receiptName}` : null,
+        createdBy: state.profile.id,
+        editedAt: null,
+        editCount: 0,
+        deductPersonal: input.deductPersonal,
+      };
+
+      const mirror = buildPersonalMirror(state, expense, null);
+      if (mirror) mirror.id = cloudMode ? crypto.randomUUID() : mirror.id;
+
+      setState((prev) => {
+        return {
+          ...prev,
+          expenses: [expense, ...prev.expenses],
+          personal: mirror ? [mirror, ...prev.personal] : prev.personal,
+          audit: [
+            makeAudit({
+              groupId: group.id,
+              entity: "expense",
+              entityId: id,
+              action: "expense.created",
+              actorId: prev.profile.id,
+              actorName: prev.profile.name,
+              summary: `${expense.title} logged in ${group.name}`,
+              after: {
+                title: expense.title,
+                amount: expense.amount,
+                currency: expense.currency,
+                participants: expense.participants.length,
+              },
+            }),
+            ...prev.audit,
+          ],
+          notifications: [
+            makeNotification({
+              kind: "expense.created",
+              title: `New bill in ${group.name}`,
+              body: `${prev.profile.name} logged ${expense.title} · ${expense.currency} ${expense.amount}`,
+              groupId: group.id,
+              actorName: prev.profile.name,
+            }),
+            ...prev.notifications,
+          ],
+        };
+      });
+
+      syncCloud(async (api) => {
+        const receiptPath = input.receiptFile
+          ? await api.uploadReceipt(input.receiptFile, group.id, id)
+          : null;
+        await api.insertExpense({
+          id,
+          groupId: group.id,
+          title: expense.title,
+          description: expense.description,
+          category: expense.category,
+          amount: expense.amount,
+          paidBy: expense.paidBy,
+          participants: expense.participants,
+          date: expense.date,
+          receiptName: input.receiptName,
+          receiptPath,
+          deductPersonal: expense.deductPersonal,
+        });
+        await api.saveMirror(mirror, state.profile.baseCurrency, id);
+      });
+
+      return { ok: true, id };
+    },
+    [
+      cloudMode,
+      makeAudit,
+      makeNotification,
+      refreshFromCloud,
+      state,
+      state.profile.id,
+      state.profile.name,
+      toast,
+    ],
+  );
+
+  const updateExpense = useCallback<MizanContextValue["updateExpense"]>(
+    (id, input) => {
+      const existing = state.expenses.find((e) => e.id === id);
+      if (!existing) return { ok: false, reason: "not-found" };
+      if (existing.createdBy !== state.profile.id) return { ok: false, reason: "admin" };
+      if (!(input.amount > 0)) return { ok: false, reason: "amount" };
+      const group = state.groups.find((g) => g.id === existing.groupId);
+      if (!group) return { ok: false, reason: "not-found" };
+
+      const { shares, roundingDelta } = splitEqually(input.amount, input.participants, input.paidBy);
+      const updated: Expense = {
+        ...existing,
+        title: input.title.trim(),
+        description: input.description.trim(),
+        category: input.category,
+        amount: round2(input.amount),
+        paidBy: input.paidBy,
+        participants: input.participants,
+        shares,
+        roundingDelta,
+        date: input.date,
+        receiptName: input.receiptName,
+        receiptUrl: input.receiptName
+          ? cloudMode
+            ? existing.receiptUrl
+            : `${group.id}/${input.receiptName}`
+          : null,
+        receiptPath: input.receiptName ? existing.receiptPath ?? null : null,
+        deductPersonal: input.deductPersonal,
+        editedAt: new Date().toISOString(),
+        editCount: existing.editCount + 1,
+      };
+      const personalWithoutMirror = state.personal.filter((txn) => txn.groupExpenseId !== existing.id);
+      const mirror = buildPersonalMirror(
+        { ...state, personal: personalWithoutMirror },
+        updated,
+        existing.id,
+      );
+      if (mirror) mirror.id = cloudMode ? crypto.randomUUID() : mirror.id;
+
+      setState((prev) => {
+        const personal = prev.personal.filter((txn) => txn.groupExpenseId !== existing.id);
+
+        return {
+          ...prev,
+          expenses: prev.expenses.map((e) => (e.id === id ? updated : e)),
+          personal: mirror ? [mirror, ...personal] : personal,
+          audit: [
+            makeAudit({
+              groupId: group.id,
+              entity: "expense",
+              entityId: id,
+              action: "expense.edited",
+              actorId: prev.profile.id,
+              actorName: prev.profile.name,
+              summary: `${existing.title} edited in ${group.name}`,
+              before: {
+                title: existing.title,
+                amount: existing.amount,
+                currency: existing.currency,
+                participants: existing.participants.length,
+              },
+              after: {
+                title: updated.title,
+                amount: updated.amount,
+                currency: updated.currency,
+                participants: updated.participants.length,
+              },
+            }),
+            ...prev.audit,
+          ],
+          notifications: [
+            makeNotification({
+              kind: "expense.edited",
+              title: `${updated.title} was edited`,
+              body: `${prev.profile.name} updated a bill in ${group.name}. The previous version is in the audit trail.`,
+              groupId: group.id,
+              actorName: prev.profile.name,
+            }),
+            ...prev.notifications,
+          ],
+        };
+      });
+
+      syncCloud(async (api) => {
+        const receiptPath = input.receiptFile
+          ? await api.uploadReceipt(input.receiptFile, group.id, existing.id)
+          : input.receiptName
+            ? existing.receiptPath ?? null
+            : null;
+        await api.updateExpenseRow(existing.id, {
+          groupId: group.id,
+          title: updated.title,
+          description: updated.description,
+          category: updated.category,
+          amount: updated.amount,
+          paidBy: updated.paidBy,
+          participants: updated.participants,
+          date: updated.date,
+          receiptName: input.receiptName,
+          receiptPath,
+          deductPersonal: updated.deductPersonal,
+        });
+        await api.saveMirror(mirror, state.profile.baseCurrency, existing.id);
+      });
+
+      return { ok: true, id };
+    },
+    [
+      cloudMode,
+      makeAudit,
+      makeNotification,
+      refreshFromCloud,
+      state,
+      state.expenses,
+      state.groups,
+      state.profile.id,
+      state.profile.name,
+      toast,
+    ],
+  );
+
+  /* ---------------------------------- groups ---------------------------------- */
+  const createGroup = useCallback<MizanContextValue["createGroup"]>(
+    async (input) => {
+      if (cloudMode) {
+        try {
+          const api = await cloudApi();
+          const id = await api.createSpace({
+            name: input.name.trim(),
+            emoji: input.emoji || "🏠",
+            currency: input.currency,
+            receiptPolicy: input.receiptPolicy,
+            description: input.description?.trim() ?? "",
+          });
+          await refreshFromCloud(true);
+          return { ok: true, id };
+        } catch (error) {
+          toast(describeError(error), "warn");
+          return { ok: false, reason: "not-found" };
+        }
+      }
+
+      const id = uid("grp");
+      const me: GroupMember = {
+        userId: state.profile.id,
+        name: state.profile.name,
+        username: state.profile.username,
+        role: "admin",
+        status: "active",
+        avatarTone: state.profile.avatarTone,
+        avatarUrl: state.profile.avatarUrl,
+        joinedAt: new Date().toISOString(),
+      };
+      const group: Group = {
+        id,
+        name: input.name.trim(),
+        description: input.description?.trim() ?? "",
+        emoji: input.emoji || "🏠",
+        currency: input.currency,
+        receiptPolicy: input.receiptPolicy,
+        inviteCode: `MZN-${Math.random().toString(36).slice(2, 6).toUpperCase()}`,
+        members: [me],
+        createdAt: new Date().toISOString(),
+      };
+      setState((prev) => ({
+        ...prev,
+        groups: [...prev.groups, group],
+        audit: [
+          makeAudit({
+            groupId: id,
+            entity: "settings",
+            entityId: id,
+            action: "settings.updated",
+            actorId: prev.profile.id,
+            actorName: prev.profile.name,
+            summary: `${group.name} created with ${group.currency} base currency`,
+            after: { receiptPolicy: group.receiptPolicy, currency: group.currency },
+          }),
+          ...prev.audit,
+        ],
+      }));
+      return { ok: true, id };
+    },
+    [cloudMode, makeAudit, refreshFromCloud, state.profile, toast],
+  );
+
+  const joinGroup = useCallback<MizanContextValue["joinGroup"]>(
+    async (code) => {
+      if (cloudMode) {
+        try {
+          const api = await cloudApi();
+          const id = await api.joinSpace(code.trim().toUpperCase());
+          await refreshFromCloud(true);
+          return { ok: true, id };
+        } catch (error) {
+          const message = describeError(error).toLowerCase();
+          const reason = message.includes("invalid-code")
+            ? "invalid-code"
+            : message.includes("already") || message.includes("duplicate")
+              ? "already-member"
+              : "not-found";
+          return { ok: false, reason };
+        }
+      }
+
+      const normalized = code.trim().toUpperCase();
+      const group = state.groups.find((g) => g.inviteCode.toUpperCase() === normalized);
+      if (!group) return { ok: false, reason: "invalid-code" };
+      if (group.members.some((m) => m.userId === state.profile.id)) {
+        return { ok: false, reason: "already-member" };
+      }
+      setState((prev) => ({
+        ...prev,
+        groups: prev.groups.map((g) =>
+          g.id === group.id
+            ? {
+                ...g,
+                members: [
+                  ...g.members,
+                  {
+                    userId: prev.profile.id,
+                    name: prev.profile.name,
+                    username: prev.profile.username,
+                    role: "member",
+                    status: "active",
+                    avatarTone: prev.profile.avatarTone,
+                    joinedAt: new Date().toISOString(),
+                  },
+                ],
+              }
+            : g,
+        ),
+        audit: [
+          makeAudit({
+            groupId: group.id,
+            entity: "member",
+            entityId: prev.profile.id,
+            action: "member.added",
+            actorId: prev.profile.id,
+            actorName: prev.profile.name,
+            summary: `${prev.profile.name} joined ${group.name}`,
+            after: { role: "member" },
+          }),
+          ...prev.audit,
+        ],
+      }));
+      return { ok: true, id: group.id };
+    },
+    [cloudMode, makeAudit, refreshFromCloud, state.groups, state.profile],
+  );
+
+  const inviteMember = useCallback<MizanContextValue["inviteMember"]>(
+    (groupId, user) => {
+      const group = state.groups.find((g) => g.id === groupId);
+      if (!group) return { ok: false, reason: "not-found" };
+      const me = group.members.find((m) => m.userId === state.profile.id);
+      if (me?.role !== "admin") return { ok: false, reason: "admin" };
+      if (group.members.some((m) => m.userId === user.id)) {
+        return { ok: false, reason: "already-member" };
+      }
+      setState((prev) => ({
+        ...prev,
+        groups: prev.groups.map((g) =>
+          g.id === groupId
+            ? {
+                ...g,
+                members: [
+                  ...g.members,
+                  {
+                    userId: user.id,
+                    name: user.name,
+                    username: user.username,
+                    role: "member",
+                    status: "active",
+                    avatarTone: user.avatarTone,
+                    joinedAt: new Date().toISOString(),
+                  },
+                ],
+              }
+            : g,
+        ),
+        audit: [
+          makeAudit({
+            groupId,
+            entity: "member",
+            entityId: user.id,
+            action: "member.added",
+            actorId: prev.profile.id,
+            actorName: prev.profile.name,
+            summary: `${user.name} invited to ${group.name}`,
+            after: { username: user.username },
+          }),
+          ...prev.audit,
+        ],
+        notifications: [
+          makeNotification({
+            kind: "member.added",
+            title: `${user.name} joined ${group.name}`,
+            body: `@${user.username} can now see shared bills in this space.`,
+            groupId,
+            actorName: prev.profile.name,
+          }),
+          ...prev.notifications,
+        ],
+      }));
+      syncCloud((api) => api.addMember(groupId, user.id));
+
+      return { ok: true, id: user.id };
+    },
+    [cloudMode, makeAudit, makeNotification, refreshFromCloud, state.groups, state.profile, toast],
+  );
+
+  const setMemberStatus = useCallback<MizanContextValue["setMemberStatus"]>(
+    (groupId, userId, status) => {
+      const group = state.groups.find((g) => g.id === groupId);
+      if (!group) return { ok: false, reason: "not-found" };
+      const me = group.members.find((m) => m.userId === state.profile.id);
+      if (me?.role !== "admin") return { ok: false, reason: "admin" };
+      const target = group.members.find((m) => m.userId === userId);
+      if (!target || target.role === "admin") return { ok: false, reason: "admin" };
+
+      setState((prev) => ({
+        ...prev,
+        groups: prev.groups.map((g) =>
+          g.id === groupId
+            ? {
+                ...g,
+                members: g.members.map((m) => (m.userId === userId ? { ...m, status } : m)),
+              }
+            : g,
+        ),
+        audit: [
+          makeAudit({
+            groupId,
+            entity: "member",
+            entityId: userId,
+            action: status === "paused" ? "member.paused" : "member.resumed",
+            actorId: prev.profile.id,
+            actorName: prev.profile.name,
+            summary:
+              status === "paused"
+                ? `${target.name} marked away — excluded from new bills`
+                : `${target.name} is active again`,
+            before: { status: target.status },
+            after: { status },
+          }),
+          ...prev.audit,
+        ],
+        notifications: [
+          makeNotification({
+            kind: "member.paused",
+            title: status === "paused" ? `${target.name} is away` : `${target.name} is back`,
+            body:
+              status === "paused"
+                ? "They are excluded from new household bills until they return."
+                : "They will be included in new household bills again.",
+            groupId,
+            actorName: prev.profile.name,
+          }),
+          ...prev.notifications,
+        ],
+      }));
+      syncCloud((api) => api.setMemberStatusRow(groupId, userId, status));
+
+      return { ok: true };
+    },
+    [cloudMode, makeAudit, makeNotification, refreshFromCloud, state.groups, state.profile, toast],
+  );
+
+  const removeMember = useCallback<MizanContextValue["removeMember"]>(
+    (groupId, userId) => {
+      const group = state.groups.find((g) => g.id === groupId);
+      if (!group) return { ok: false, reason: "not-found" };
+      const me = group.members.find((m) => m.userId === state.profile.id);
+      if (me?.role !== "admin") return { ok: false, reason: "admin" };
+      const target = group.members.find((m) => m.userId === userId);
+      if (!target || target.role === "admin") return { ok: false, reason: "admin" };
+
+      const expenses = state.expenses.filter((e) => e.groupId === groupId);
+      const settlements = state.settlements.filter((s) => s.groupId === groupId);
+      const net = computeBalances(expenses, settlements)[userId] ?? 0;
+      const pending = settlements.some(
+        (s) => s.status === "pending" && (s.from === userId || s.to === userId),
+      );
+      if (Math.abs(net) > 0.005 || pending) return { ok: false, reason: "blocked" };
+
+      setState((prev) => ({
+        ...prev,
+        groups: prev.groups.map((g) =>
+          g.id === groupId
+            ? { ...g, members: g.members.filter((m) => m.userId !== userId) }
+            : g,
+        ),
+        audit: [
+          makeAudit({
+            groupId,
+            entity: "member",
+            entityId: userId,
+            action: "member.removed",
+            actorId: prev.profile.id,
+            actorName: prev.profile.name,
+            summary: `${target.name} removed from ${group.name}`,
+            before: { role: target.role, status: target.status },
+          }),
+          ...prev.audit,
+        ],
+      }));
+      syncCloud((api) => api.removeMemberRow(groupId, userId));
+
+      return { ok: true };
+    },
+    [
+      cloudMode,
+      makeAudit,
+      refreshFromCloud,
+      state.expenses,
+      state.groups,
+      state.profile.id,
+      state.profile.name,
+      state.settlements,
+      toast,
+    ],
+  );
+
+  const setReceiptPolicy = useCallback<MizanContextValue["setReceiptPolicy"]>(
+    (groupId, policy) => {
+      const group = state.groups.find((g) => g.id === groupId);
+      if (!group) return { ok: false, reason: "not-found" };
+      const me = group.members.find((m) => m.userId === state.profile.id);
+      if (me?.role !== "admin") return { ok: false, reason: "admin" };
+      setState((prev) => ({
+        ...prev,
+        groups: prev.groups.map((g) => (g.id === groupId ? { ...g, receiptPolicy: policy } : g)),
+        audit: [
+          makeAudit({
+            groupId,
+            entity: "settings",
+            entityId: groupId,
+            action: "settings.updated",
+            actorId: prev.profile.id,
+            actorName: prev.profile.name,
+            summary: `Receipt requirement set to ${policy}`,
+            before: { receiptPolicy: group.receiptPolicy },
+            after: { receiptPolicy: policy },
+          }),
+          ...prev.audit,
+        ],
+      }));
+      syncCloud((api) => api.setReceiptPolicyRow(groupId, policy));
+
+      return { ok: true };
+    },
+    [cloudMode, makeAudit, refreshFromCloud, state.groups, state.profile.id, state.profile.name, toast],
+  );
+
+  /* -------------------------------- settlements ------------------------------- */
+  const requestSettlement = useCallback<MizanContextValue["requestSettlement"]>(
+    (input) => {
+      const group = state.groups.find((g) => g.id === input.groupId);
+      if (!group) return { ok: false, reason: "not-found" };
+      if (!(input.amount > 0)) return { ok: false, reason: "amount" };
+      const settlement: Settlement = {
+        id: cloudMode ? crypto.randomUUID() : uid("stl"),
+        groupId: input.groupId,
+        from: input.from,
+        to: input.to,
+        amount: round2(input.amount),
+        currency: group.currency,
+        status: "pending",
+        note: input.note.trim(),
+        createdAt: new Date().toISOString(),
+        confirmedAt: null,
+      };
+      setState((prev) => ({
+        ...prev,
+        settlements: [settlement, ...prev.settlements],
+        audit: [
+          makeAudit({
+            groupId: group.id,
+            entity: "settlement",
+            entityId: settlement.id,
+            action: "settlement.requested",
+            actorId: settlement.from,
+            actorName: memberName(group.id, settlement.from),
+            summary: `${memberName(group.id, settlement.from)} marked ${settlement.amount} ${settlement.currency} as paid`,
+            after: {
+              amount: settlement.amount,
+              currency: settlement.currency,
+              note: settlement.note,
+            },
+          }),
+          ...prev.audit,
+        ],
+        notifications: [
+          makeNotification({
+            kind: "settlement.requested",
+            title: `${memberName(group.id, settlement.from)} marked a settlement as paid`,
+            body: `${settlement.currency} ${settlement.amount} · confirm receipt to clear it in ${group.name}.`,
+            groupId: group.id,
+            actorName: memberName(group.id, settlement.from),
+          }),
+          ...prev.notifications,
+        ],
+      }));
+      syncCloud((api) => api.insertSettlement(settlement));
+
+      return { ok: true, id: settlement.id };
+    },
+    [cloudMode, makeAudit, makeNotification, memberName, refreshFromCloud, state.groups, toast],
+  );
+
+  const confirmSettlement = useCallback(
+    (id: string) => {
+      const settlement = state.settlements.find((s) => s.id === id);
+      if (!settlement || settlement.status !== "pending") return;
+      const group = state.groups.find((g) => g.id === settlement.groupId);
+      const confirmedAt = new Date().toISOString();
+      const reimbursement: PersonalTxn | null =
+        settlement.to === state.profile.id
+          ? {
+              id: cloudMode ? crypto.randomUUID() : uid("ptx"),
+              type: "income",
+              amount: settlement.amount,
+              currency: settlement.currency,
+              baseAmount: round2(settlement.amount),
+              category: "settlement",
+              note: `${memberName(settlement.groupId, settlement.from)} settled · ${settlement.note || "shared balance"}`,
+              date: confirmedAt,
+              source: "settlement",
+              groupId: settlement.groupId,
+              groupName: group?.name,
+            }
+          : null;
+
+      setState((prev) => {
+        return {
+          ...prev,
+          settlements: prev.settlements.map((s) =>
+            s.id === id ? { ...s, status: "confirmed", confirmedAt } : s,
+          ),
+          personal: reimbursement ? [reimbursement, ...prev.personal] : prev.personal,
+          audit: [
+            makeAudit({
+              groupId: settlement.groupId,
+              entity: "settlement",
+              entityId: id,
+              action: "settlement.confirmed",
+              actorId: settlement.to,
+              actorName: prev.profile.name,
+              summary: `${memberName(settlement.groupId, settlement.to)} confirmed receipt of ${settlement.amount} ${settlement.currency}`,
+              after: { amount: settlement.amount, currency: settlement.currency },
+            }),
+            ...prev.audit,
+          ],
+          notifications: [
+            makeNotification({
+              kind: "settlement.confirmed",
+              title: "Settlement confirmed",
+              body: `${prev.profile.name} confirmed ${settlement.currency} ${settlement.amount} — the ledger is clear.`,
+              groupId: settlement.groupId,
+              actorName: prev.profile.name,
+            }),
+            ...prev.notifications,
+          ],
+        };
+      });
+
+      syncCloud(async (api) => {
+        await api.confirmSettlementRow(id);
+        if (reimbursement) {
+          await api.insertPersonalTxn(reimbursement, state.profile.baseCurrency);
+        }
+      });
+    },
+    [
+      cloudMode,
+      makeAudit,
+      makeNotification,
+      memberName,
+      refreshFromCloud,
+      state.fx.rates,
+      state.profile.baseCurrency,
+      state.profile.id,
+      state.groups,
+      state.settlements,
+      toast,
+    ],
+  );
+
+  const declineSettlement = useCallback(
+    (id: string) => {
+      const settlement = state.settlements.find((s) => s.id === id);
+      if (!settlement || settlement.status !== "pending") return;
+      setState((prev) => ({
+        ...prev,
+        settlements: prev.settlements.filter((s) => s.id !== id),
+        audit: [
+          makeAudit({
+            groupId: settlement.groupId,
+            entity: "settlement",
+            entityId: id,
+            action: "settlement.declined",
+            actorId: settlement.to,
+            actorName: prev.profile.name,
+            summary: `${prev.profile.name} declined the settlement of ${settlement.amount} ${settlement.currency}`,
+            before: { amount: settlement.amount, currency: settlement.currency },
+          }),
+          ...prev.audit,
+        ],
+      }));
+
+      syncCloud((api) => api.declineSettlementRow(id));
+    },
+    [cloudMode, makeAudit, refreshFromCloud, state.settlements, toast],
+  );
+
+  /* -------------------------------- notifications ----------------------------- */
+  const markNotificationsRead = useCallback(() => {
+    setState((prev) => ({
+      ...prev,
+      notifications: prev.notifications.map((n) => ({ ...n, read: true })),
+    }));
+    setPinUnlocked((v) => v);
+    syncCloud((api) => api.markNotificationsReadRow(), false);
+  }, [syncCloud]);
+
+  const markNotificationRead = useCallback(
+    (id: string) => {
+      setState((prev) => ({
+        ...prev,
+        notifications: prev.notifications.map((notification) =>
+          notification.id === id ? { ...notification, read: true } : notification,
+        ),
+      }));
+      syncCloud((api) => api.markNotificationReadRow(id), false);
+    },
+    [syncCloud],
+  );
+
+  const resetDemo = useCallback(() => {
+    if (cloudMode) {
+      // Cloud workspaces are never seeded over: sign out instead.
+      void signOut();
+      return;
+    }
+    const fresh = createSeedData();
+    setState((prev) => ({
+      ...fresh,
+      profile: { ...fresh.profile, onboarded: true },
+      session: { signedIn: true, email: fresh.profile.email, mode: "demo" },
+      preferences: prev.preferences,
+      fx: prev.fx,
+    }));
+    setPinUnlocked(false);
+  }, [cloudMode, signOut]);
+
+  const unreadCount = useMemo(
+    () => state.notifications.filter((n) => !n.read).length,
+    [state.notifications],
+  );
+
+  const value: MizanContextValue = {
+    state,
+    hydrated,
+    locale,
+    dir,
+    t,
+    toasts,
+    quickAdd,
+    notificationsOpen,
+    pinUnlocked,
+    unreadCount,
+    signIn,
+    signUp,
+    signOut,
+    authBusy,
+    cloudMode,
+    completeOnboarding,
+    updateProfile,
+    setLocale,
+    setTheme,
+    setNotificationsEnabled,
+    setBaseCurrency,
+    setPin,
+    unlockPin,
+    lockWallet,
+    addPersonalTxn,
+    addExpense,
+    updateExpense,
+    createGroup,
+    joinGroup,
+    inviteMember,
+    setMemberStatus,
+    removeMember,
+    setReceiptPolicy,
+    requestSettlement,
+    confirmSettlement,
+    declineSettlement,
+    markNotificationsRead,
+    markNotificationRead,
+    toast,
+    openQuickAdd: (preset) => setQuickAdd(preset ?? { tab: "expense" }),
+    closeQuickAdd: () => setQuickAdd(null),
+    setNotificationsOpen,
+    resetDemo,
+    directory,
+    convert: convertMoney,
+    groupBalances,
+    personalBalance,
+  };
+
+  return <MizanContext.Provider value={value}>{children}</MizanContext.Provider>;
+}
+
+/** Personal-wallet mirror for the payer's own share of a shared bill. */
+function buildPersonalMirror(
+  prev: MizanState,
+  expense: Expense,
+  existingId: string | null,
+): PersonalTxn | null {
+  if (!expense.deductPersonal) return null;
+  if (expense.paidBy !== prev.profile.id) return null;
+  const myShare = expense.shares.find((s) => s.userId === prev.profile.id);
+  if (!myShare) return null;
+  const group = prev.groups.find((g) => g.id === expense.groupId);
+
+  return {
+    id: uid("ptx"),
+    type: "expense",
+    amount: myShare.amount,
+    currency: expense.currency,
+    baseAmount: round2(myShare.amount),
+    category: expense.category,
+    note: `Your share · ${expense.title}`,
+    date: expense.date,
+    source: "group-sync",
+    groupId: expense.groupId,
+    groupName: group?.name,
+    groupExpenseId: expense.id,
+  };
+}
+
+export function useMizan(): MizanContextValue {
+  const ctx = useContext(MizanContext);
+  if (!ctx) throw new Error("useMizan must be used inside <MizanProvider>");
+  return ctx;
+}
+
+/** Convenience wrapper for pages that need the budget list. */
+export function useBudgets(): Budget[] {
+  const { state } = useMizan();
+  return state.budgets;
+}
+
+export { ME };

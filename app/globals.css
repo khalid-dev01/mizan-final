@@ -1,0 +1,253 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* ------------------------------------------------------------------
+   MIZAN tokens. Dark is the default; .light flips the whole surface
+   ladder. Colours are space-separated RGB so Tailwind's alpha works.
+   ------------------------------------------------------------------ */
+:root {
+  --canvas: 6 9 14;
+  --surface: 11 16 24;
+  --raised: 16 23 34;
+  --sunken: 8 12 18;
+  --ink: 233 238 246;
+  --muted: 143 155 172;
+  --faint: 96 107 123;
+  --line: 255 255 255;
+  --brand: 47 227 168;
+  --brand-soft: 23 66 56;
+  --brand-ink: 4 26 20;
+  --jade: 52 211 153;
+  --rose: 251 113 133;
+  --amber: 251 191 36;
+  --violet: 155 138 251;
+
+  --line-alpha: 0.075;
+  --line-strong-alpha: 0.14;
+  --glass-alpha: 0.55;
+  --grid-alpha: 0.045;
+  --font-latin: "Plus Jakarta Sans", "Inter", ui-sans-serif, system-ui, sans-serif;
+  --font-display: "Plus Jakarta Sans", "Inter", ui-sans-serif, system-ui, sans-serif;
+  --font-arabic: "IBM Plex Sans Arabic", "Cairo", ui-sans-serif, sans-serif;
+  color-scheme: dark;
+}
+
+html[lang="ar"] {
+  --font-display: "Cairo", "IBM Plex Sans Arabic", sans-serif;
+}
+
+html.light {
+  --canvas: 244 246 248;
+  --surface: 255 255 255;
+  --raised: 250 251 252;
+  --sunken: 238 241 245;
+  --ink: 12 20 32;
+  --muted: 88 100 118;
+  --faint: 130 141 156;
+  --line: 14 23 38;
+  --brand: 5 150 105;
+  --brand-soft: 209 250 229;
+  --brand-ink: 240 253 250;
+  --jade: 5 150 105;
+  --rose: 225 29 72;
+  --amber: 180 83 9;
+  --violet: 109 78 240;
+
+  --line-alpha: 0.09;
+  --line-strong-alpha: 0.16;
+  --glass-alpha: 0.72;
+  --grid-alpha: 0.05;
+  color-scheme: light;
+}
+
+*, *::before, *::after {
+  border-color: rgb(var(--line) / var(--line-alpha));
+}
+
+html {
+  -webkit-tap-highlight-color: transparent;
+}
+
+body {
+  background-color: rgb(var(--canvas));
+  color: rgb(var(--ink));
+  font-feature-settings: "cv02", "cv03", "cv04", "ss01";
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  min-height: 100dvh;
+  overflow-x: hidden;
+}
+
+/* Ambient depth: two soft aurora fields + a fine grid, fixed behind all UI. */
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  background:
+    radial-gradient(780px 420px at 12% -8%, rgb(var(--brand) / 0.16), transparent 62%),
+    radial-gradient(620px 380px at 92% 4%, rgb(var(--violet) / 0.13), transparent 60%),
+    radial-gradient(520px 320px at 60% 108%, rgb(var(--jade) / 0.08), transparent 65%);
+}
+
+html.light body::before {
+  background:
+    radial-gradient(780px 420px at 10% -10%, rgb(var(--brand) / 0.16), transparent 62%),
+    radial-gradient(620px 380px at 95% 0%, rgb(var(--violet) / 0.12), transparent 58%);
+}
+
+body::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  background-image:
+    linear-gradient(to right, rgb(var(--line) / var(--grid-alpha)) 1px, transparent 1px),
+    linear-gradient(to bottom, rgb(var(--line) / var(--grid-alpha)) 1px, transparent 1px);
+  background-size: 56px 56px;
+  mask-image: radial-gradient(ellipse 90% 60% at 50% 0%, black, transparent 78%);
+  -webkit-mask-image: radial-gradient(ellipse 90% 60% at 50% 0%, black, transparent 78%);
+}
+
+::selection {
+  background: rgb(var(--brand) / 0.28);
+  color: rgb(var(--ink));
+}
+
+/* Arabic gets the Arabic stack; numerals stay Latin and isolate for LTR order. */
+html[lang="ar"] body {
+  font-family: var(--font-arabic), var(--font-latin), sans-serif;
+  letter-spacing: 0;
+}
+
+html[lang="ar"] .num,
+html[lang="ar"] .tabular-nums {
+  font-family: var(--font-latin), var(--font-arabic), sans-serif;
+  direction: ltr;
+  unicode-bidi: isolate;
+}
+
+@layer components {
+  .card {
+    @apply relative rounded-3xl border bg-surface/70 shadow-card backdrop-blur-xl;
+    border-color: rgb(var(--line) / var(--line-alpha));
+  }
+
+  .card-raised {
+    @apply relative rounded-3xl border bg-raised/80 shadow-card backdrop-blur-xl;
+    border-color: rgb(var(--line) / var(--line-alpha));
+  }
+
+  .glass {
+    background: rgb(var(--surface) / var(--glass-alpha));
+    backdrop-filter: blur(22px) saturate(140%);
+    -webkit-backdrop-filter: blur(22px) saturate(140%);
+    border: 1px solid rgb(var(--line) / var(--line-strong-alpha));
+  }
+
+  .hairline {
+    border-color: rgb(var(--line) / var(--line-alpha));
+  }
+
+  .label {
+    @apply text-[11px] font-medium uppercase tracking-[0.16em] text-faint;
+  }
+
+  .btn {
+    @apply inline-flex select-none items-center justify-center gap-2 rounded-full px-4 py-2.5 text-sm font-semibold transition
+      duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/60 focus-visible:ring-offset-2 focus-visible:ring-offset-canvas
+      disabled:cursor-not-allowed disabled:opacity-50;
+  }
+
+  .btn-primary {
+    @apply btn bg-brand text-brand-ink shadow-[0_10px_30px_-12px_rgb(var(--brand)/0.7)] hover:brightness-110 active:scale-[0.98];
+  }
+
+  .btn-ghost {
+    @apply btn border bg-surface/40 text-ink hover:bg-raised/80;
+    border-color: rgb(var(--line) / var(--line-alpha));
+  }
+
+  .btn-quiet {
+    @apply btn text-muted hover:bg-raised/70 hover:text-ink;
+  }
+
+  .field {
+    @apply w-full rounded-2xl border bg-sunken/60 px-4 py-3 text-sm text-ink placeholder:text-faint/70
+      focus:border-brand/50 focus:outline-none focus:ring-4 focus:ring-brand/10 transition;
+    border-color: rgb(var(--line) / var(--line-alpha));
+  }
+
+  .chip {
+    @apply inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] font-medium;
+    border-color: rgb(var(--line) / var(--line-alpha));
+  }
+
+  .divide-hair > * + * {
+    border-top: 1px solid rgb(var(--line) / var(--line-alpha));
+  }
+
+  .scrollbar-slim {
+    scrollbar-width: thin;
+    scrollbar-color: rgb(var(--line) / 0.2) transparent;
+  }
+  .scrollbar-slim::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+  .scrollbar-slim::-webkit-scrollbar-thumb {
+    background: rgb(var(--line) / 0.16);
+    border-radius: 999px;
+  }
+  .scrollbar-slim::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
+  .no-scrollbar {
+    -ms-overflow-style: none;
+    scrollbar-width: none;
+  }
+}
+
+@layer utilities {
+  .text-balance {
+    text-wrap: balance;
+  }
+  .safe-bottom {
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+  .mask-fade-r {
+    mask-image: linear-gradient(to right, black 82%, transparent);
+    -webkit-mask-image: linear-gradient(to right, black 82%, transparent);
+  }
+  .grid-lines {
+    background-image: linear-gradient(to right, rgb(var(--line) / 0.08) 1px, transparent 1px);
+    background-size: 25% 100%;
+  }
+}
+
+@keyframes ring-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.spinner {
+  animation: ring-spin 0.9s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

@@ -1,0 +1,50 @@
+{
+  "name": "MIZAN — Money in balance",
+  "short_name": "MIZAN",
+  "description": "Personal and shared co-living finance OS: private wallet, household ledgers, receipts and two-step settlements.",
+  "id": "/",
+  "start_url": "/hub",
+  "scope": "/",
+  "display": "standalone",
+  "display_override": ["standalone", "minimal-ui"],
+  "orientation": "portrait-primary",
+  "background_color": "#06090e",
+  "theme_color": "#06090e",
+  "lang": "en",
+  "dir": "auto",
+  "categories": ["finance", "productivity"],
+  "icons": [
+    {
+      "src": "/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Add a shared bill",
+      "short_name": "Add bill",
+      "url": "/groups?compose=1",
+      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }]
+    },
+    {
+      "name": "Personal wallet",
+      "short_name": "Wallet",
+      "url": "/personal",
+      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }]
+    }
+  ]
+}
