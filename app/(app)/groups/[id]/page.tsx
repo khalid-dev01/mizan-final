@@ -40,7 +40,7 @@ import {
   Segmented,
   Tabs,
 } from "@/components/ui/primitives";
-import { debtReason, round2, simplifyDebts } from "@/lib/finance";
+import { debtReason, pairwiseBalances, round2 } from "@/lib/finance";
 import { exportGroupCSV, exportGroupPDF } from "@/lib/export";
 import { categoryLabel, formatDate, formatMoney, formatDateTime, timeAgo } from "@/lib/format";
 import { useMizan } from "@/lib/store";
@@ -117,7 +117,7 @@ export default function GroupPage() {
     .filter((settlement) => settlement.groupId === group.id)
     .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
   const balances = groupBalances(group.id);
-  const transfers = simplifyDebts(balances);
+  const transfers = pairwiseBalances(expenses, settlements);
   const myNet = balances[me.id] ?? 0;
   const memberName = (userId: string) =>
     group.members.find((member) => member.userId === userId)?.name ?? "Member";

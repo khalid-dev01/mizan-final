@@ -234,7 +234,10 @@ export const dict = {
   "group.youOwe": { en: "You owe", ar: "عليك" },
   "group.settled": { en: "All square", ar: "كل شيء متوازن" },
   "group.balancesTitle": { en: "Who pays whom", ar: "من يدفع لمن" },
-  "group.balancesSub": { en: "Simplified transfers that clear every position.", ar: "تحويلات مبسطة تُصفّي كل الأرصدة." },
+  "group.balancesSub": {
+    en: "Direct balances between members. Each debt stays with the people who shared the bill.",
+    ar: "أرصدة مباشرة بين الأعضاء. كل دين يبقى بين من شاركوا الفاتورة.",
+  },
   "group.expensesTitle": { en: "Shared ledger", ar: "الدفتر المشترك" },
   "group.noExpenses": { en: "No bills logged yet.", ar: "لا توجد فواتير مسجّلة بعد." },
   "group.perHead": { en: "{amount} each", ar: "{amount} للفرد" },
@@ -444,7 +447,10 @@ export const dict = {
   "misc.shared": { en: "Shared", ar: "مشترك" },
   "misc.receiptPrivate": { en: "Private bucket · signed URLs only", ar: "مخزن خاص · روابط موقّعة فقط" },
   "misc.ledgerBalanced": { en: "Ledger balanced", ar: "الدفتر متوازن" },
-  "misc.rateNote": { en: "EGP, SAR and AED are cached estimates; ECB does not publish them.", ar: "الجنيه والريال والدرهم تقديرات محفوظة؛ البنك المركزي الأوروبي لا ينشرها." },
+  "misc.rateNote": {
+    en: "EGP, SAR, AED, RWF and SDG are cached estimates; the ECB does not publish them.",
+    ar: "الجنيه المصري والريال والدرهم والفرنك الرواندي والجنيه السوداني تقديرات محفوظة؛ البنك المركزي الأوروبي لا ينشرها.",
+  },
   "misc.adminOnly": { en: "Admin only", ar: "للمدير فقط" },
   "misc.classic": { en: "Classic", ar: "كلاسيكي" },
 } as const;

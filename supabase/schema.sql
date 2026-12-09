@@ -39,8 +39,13 @@ create schema if not exists public;
 -- 1. Enums (guarded so the file can be re-run)
 -- ---------------------------------------------------------------------------
 do $$ begin
-  create type public.currency_code as enum ('EGP', 'USD', 'EUR', 'GBP', 'SAR', 'AED');
+  create type public.currency_code as enum ('EGP', 'USD', 'EUR', 'GBP', 'SAR', 'AED', 'RWF', 'SDG');
 exception when duplicate_object then null; end $$;
+
+-- Stage 1: activate RWF (Rwandan Franc) and SDG (Sudanese Pound) on projects
+-- created before they existed. ADD VALUE IF NOT EXISTS is idempotent.
+alter type public.currency_code add value if not exists 'RWF';
+alter type public.currency_code add value if not exists 'SDG';
 
 do $$ begin
   create type public.member_role as enum ('admin', 'member');

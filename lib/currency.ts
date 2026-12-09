@@ -16,9 +16,9 @@ export interface LiveRates {
 }
 
 /**
- * Frankfurter serves ECB reference rates against a base currency. ECB does not
- * publish EGP / SAR / AED, so those keep their seeded mid-market values and the
- * UI labels them as estimates instead of pretending they are live.
+ * Frankfurter serves ECB reference rates against a base currency. The ECB does
+ * not publish EGP / SAR / AED / RWF / SDG, so those keep their seeded
+ * mid-market values and the UI labels them as estimates, not live rates.
  */
 export async function fetchLiveRates(base = "USD"): Promise<LiveRates | null> {
   try {

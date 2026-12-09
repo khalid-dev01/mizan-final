@@ -12,8 +12,13 @@ export const round2 = (n: number): number => Math.round((n + Number.EPSILON) * 1
  * value to cents first or 250.0025 would wrongly ceiling to 250.0.
  */
 export const ceilToTenth = (n: number): number => {
-  const rounded = Math.ceil(n * 10 - 1e-9) / 10;
-  // Math.ceil(-1e-9) yields -0; normalise so zero never renders as "−0".
+  if (!Number.isFinite(n)) return n;
+  // Trim float noise before the ceiling: 86.7 * 10 is 867.0000000000001 and
+  // 1300.5555 * 10 is 13005.554999999999. toPrecision(12) keeps the real value
+  // while a whole number (650) scales to exactly 6500, so it stays 650 and
+  // never jumps to 700. 1300.5555 still rounds up to 1300.6.
+  const rounded = Math.ceil(Number((n * 10).toPrecision(12))) / 10;
+  // Math.ceil can yield -0; normalise so zero never renders as "−0".
   return rounded === 0 ? 0 : rounded;
 };
 
@@ -46,7 +51,10 @@ export function splitEqually(
   return { shares, perHead, roundingDelta: round2(perHead * n - total) };
 }
 
-/** Net positions per member: positive = owed money, negative = owes money. */
+/**
+ * Net positions per member: positive = owed money, negative = owes money.
+ * This is the aggregate picture; per-pair debts come from `pairwiseBalances`.
+ */
 export function computeBalances(
   expenses: Pick<Expense, "paidBy" | "amount" | "shares">[],
   settlements: Pick<Settlement, "from" | "to" | "amount" | "status">[] = [],
@@ -78,8 +86,56 @@ export interface Transfer {
 }
 
 /**
- * Greedy debt simplification. Produces the smallest practical set of
- * transfers that clears every position to zero.
+ * Direct pairwise balances: one row per pair of members, built only from bills
+ * those two people shared (plus confirmed settlements between them). No debt is
+ * ever routed through a third party, so a member only sees people they actually
+ * transacted with. Returned rows are positive debts from `from` to `to`.
+ */
+export function pairwiseBalances(
+  expenses: Pick<Expense, "paidBy" | "shares">[],
+  settlements: Pick<Settlement, "from" | "to" | "amount" | "status">[] = [],
+): Transfer[] {
+  // Keep one signed row per unordered pair; positive means the
+  // lexicographically-first member owes the second.
+  const pairs = new Map<string, { low: string; high: string; net: number }>();
+
+  const add = (debtor: string, creditor: string, amount: number) => {
+    if (debtor === creditor) return;
+    const low = debtor < creditor ? debtor : creditor;
+    const high = debtor < creditor ? creditor : debtor;
+    const key = `${low}\u0000${high}`;
+    const row = pairs.get(key) ?? { low, high, net: 0 };
+    row.net = round2(row.net + (debtor === low ? amount : -amount));
+    pairs.set(key, row);
+  };
+
+  for (const expense of expenses) {
+    for (const share of expense.shares) {
+      // Each participant owes the payer their own share of the bill.
+      add(share.userId, expense.paidBy, share.amount);
+    }
+  }
+
+  for (const settlement of settlements) {
+    if (settlement.status !== "confirmed") continue;
+    // A confirmed payment from A to B reduces what A owes B.
+    add(settlement.from, settlement.to, -settlement.amount);
+  }
+
+  return [...pairs.values()]
+    .filter((row) => Math.abs(row.net) > 0.004)
+    .map((row) =>
+      row.net > 0
+        ? { from: row.low, to: row.high, amount: round2(row.net) }
+        : { from: row.high, to: row.low, amount: round2(-row.net) },
+    )
+    .sort((a, b) => b.amount - a.amount || a.from.localeCompare(b.from) || a.to.localeCompare(b.to));
+}
+
+/**
+ * Greedy debt simplification across every member. Still exported for aggregate
+ * views, but the group ledger uses `pairwiseBalances` so no debt is merged onto
+ * a third party.
  */
 export function simplifyDebts(balances: Record<string, number>): Transfer[] {
   const debtors = Object.entries(balances)

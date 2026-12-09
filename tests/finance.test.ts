@@ -3,6 +3,7 @@ import {
   ceilToTenth,
   computeBalances,
   debtReason,
+  pairwiseBalances,
   round2,
   simplifyDebts,
   splitEqually,
@@ -56,6 +57,19 @@ describe("ceilToTenth", () => {
     // 1000.01 / 4 = 250.0025 — rounding to cents first would lose the ceiling.
     expect(ceilToTenth(250.0025)).toBe(250.1);
     expect(ceilToTenth(1000.01 / 4)).toBe(250.1);
+  });
+
+  it("keeps whole amounts exact instead of jumping a whole unit", () => {
+    expect(ceilToTenth(650)).toBe(650);
+    expect(ceilToTenth(700)).toBe(700);
+    expect(ceilToTenth(650) / 10).toBe(65);
+  });
+
+  it("rounds repeating decimals up to one decimal", () => {
+    expect(ceilToTenth(1300.5555)).toBe(1300.6);
+    expect(ceilToTenth(1300.5555555555555)).toBe(1300.6);
+    expect(ceilToTenth(1300.6)).toBe(1300.6);
+    expect(ceilToTenth(1300.61)).toBe(1300.7);
   });
 });
 
@@ -114,6 +128,60 @@ describe("splitEqually", () => {
     const { shares, roundingDelta } = splitEqually(90, ["a", "b", "c"], "a");
     expect(roundingDelta).toBe(0);
     expect(shares.every((share) => share.amount === 30)).toBe(true);
+  });
+});
+
+describe("pairwiseBalances", () => {
+  it("keeps each debt with the pair that shared the bill", () => {
+    const balances = pairwiseBalances([
+      expense("e1", "a", 30, [["a", 10], ["b", 10], ["c", 10]]),
+      expense("e2", "b", 20, [["b", 10], ["c", 10]]),
+    ]);
+
+    expect(balances).toEqual(
+      expect.arrayContaining([
+        { from: "b", to: "a", amount: 10 },
+        { from: "c", to: "a", amount: 10 },
+        { from: "c", to: "b", amount: 10 },
+      ]),
+    );
+    // c never owes a directly-paid b bill through a third party: 3 direct rows only.
+    expect(balances).toHaveLength(3);
+  });
+
+  it("nets reverse debts between the same pair", () => {
+    const balances = pairwiseBalances([
+      expense("e1", "a", 100, [["a", 50], ["b", 50]]),
+      expense("e2", "b", 60, [["a", 30], ["b", 30]]),
+    ]);
+
+    expect(balances).toEqual([{ from: "b", to: "a", amount: 20 }]);
+  });
+
+  it("subtracts only confirmed settlements for that pair", () => {
+    const entries = [expense("e1", "a", 100, [["a", 50], ["b", 50]])];
+
+    expect(pairwiseBalances(entries, [settlement("b", "a", 20, "pending")])).toEqual([
+      { from: "b", to: "a", amount: 50 },
+    ]);
+    expect(pairwiseBalances(entries, [settlement("b", "a", 20, "confirmed")])).toEqual([
+      { from: "b", to: "a", amount: 30 },
+    ]);
+    expect(pairwiseBalances(entries, [settlement("b", "a", 50, "confirmed")])).toEqual([]);
+  });
+
+  it("does not route a debt through a member who never shared a bill", () => {
+    const balances = pairwiseBalances([
+      expense("rent", "yousef", 742.85, [
+        ["yousef", 247.45],
+        ["omar", 247.7],
+        ["layla", 247.7],
+      ]),
+    ]);
+
+    expect(balances.every((row) => row.to === "yousef")).toBe(true);
+    expect(balances).toHaveLength(2);
+    expect(round2(balances.reduce((sum, row) => sum + row.amount, 0))).toBe(495.4);
   });
 });
 

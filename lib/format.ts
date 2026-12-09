@@ -12,6 +12,8 @@ const AR_SYMBOLS: Partial<Record<CurrencyCode, string>> = {
   EGP: "ج.م",
   SAR: "ر.س",
   AED: "د.إ",
+  RWF: "فرنك رواندي",
+  SDG: "ج.س",
 };
 
 const arabicCurrencySymbol = (currency: CurrencyCode): string =>
@@ -40,13 +42,17 @@ export function formatMoney(
   const thousand = ar ? "ألف" : "k";
 
   const decimals = currencyMeta(currency).decimals ?? 2;
+  // Splits round to 0.1 even in zero-decimal currencies such as RWF, so show at
+  // least one fraction digit when a rounded share actually has one. Whole
+  // amounts (650) still render without decimals.
+  const maxDecimals = Math.max(decimals, 1);
   let body: string;
   if (compact && abs >= 1_000_000) body = `${formatNumber(abs / 1_000_000, locale, 1)} ${big}`;
   else if (compact && abs >= 10_000) body = `${formatNumber(abs / 1_000, locale, 1)} ${thousand}`;
   else
     body = new Intl.NumberFormat(localeTag(locale), {
       minimumFractionDigits: decimals,
-      maximumFractionDigits: decimals,
+      maximumFractionDigits: maxDecimals,
     }).format(abs);
 
   if (hideSymbol) return `${sign}${body}`;
