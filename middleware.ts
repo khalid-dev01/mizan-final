@@ -27,26 +27,57 @@ export async function middleware(request: NextRequest) {
     },
   });
 
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-
   const { pathname } = request.nextUrl;
-  const isAuthRoute = PUBLIC_PATHS.has(pathname);
+
+  // Never touch auth callbacks, API routes, or static assets.
+  const isAuthPath = pathname === "/auth" || pathname.startsWith("/auth/");
   const isApi = pathname.startsWith("/api");
   const isStatic =
     pathname.startsWith("/_next") ||
     pathname.startsWith("/icons") ||
     pathname === "/sw.js" ||
     pathname === "/manifest.webmanifest" ||
-    pathname === "/favicon.ico";
+    pathname === "/favicon.ico" ||
+    /\.[a-z0-9]{1,8}$/i.test(pathname);
 
-  if (user && isAuthRoute) {
-    return NextResponse.redirect(new URL("/hub", request.url));
+  if (isAuthPath || isApi || isStatic) {
+    // Still run getUser so refreshed cookies can be written back.
+    try {
+      await supabase.auth.getUser();
+    } catch {
+      /* ignore */
+    }
+    return response;
   }
 
-  if (!user && !isAuthRoute && !isApi && !isStatic) {
-    return NextResponse.redirect(new URL("/", request.url));
+  // Only redirect after getUser succeeds cleanly.
+  let user: { id: string } | null = null;
+  let authOk = false;
+  try {
+    const { data } = await supabase.auth.getUser();
+    // A missing session is a normal, successful "no user" result, not a crash.
+    user = data.user ? { id: data.user.id } : null;
+    authOk = true;
+  } catch {
+    authOk = false;
+  }
+
+  const isPublic = PUBLIC_PATHS.has(pathname);
+
+  if (authOk && user && isPublic) {
+    const redirect = NextResponse.redirect(new URL("/hub", request.url));
+    response.cookies.getAll().forEach((cookie) => {
+      redirect.cookies.set(cookie.name, cookie.value);
+    });
+    return redirect;
+  }
+
+  if (authOk && !user && !isPublic) {
+    const redirect = NextResponse.redirect(new URL("/", request.url));
+    response.cookies.getAll().forEach((cookie) => {
+      redirect.cookies.set(cookie.name, cookie.value);
+    });
+    return redirect;
   }
 
   return response;

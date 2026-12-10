@@ -1,6 +1,6 @@
 "use client";
 
-import type { SupabaseClient } from "@supabase/supabase-js";
+import type { AuthChangeEvent, Session, SupabaseClient } from "@supabase/supabase-js";
 import { supabase } from "./client";
 import { RECEIPTS_BUCKET } from "./config";
 import type {
@@ -220,7 +220,7 @@ export async function signOutCloud(): Promise<void> {
 }
 
 export function onAuthChange(handler: (signedIn: boolean) => void): () => void {
-  const { data } = supabase().auth.onAuthStateChange((event, session) => {
+  const { data } = supabase().auth.onAuthStateChange((event: AuthChangeEvent, session: Session | null) => {
     if (event === "SIGNED_OUT") handler(false);
     else if (session) handler(true);
   });

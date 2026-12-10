@@ -44,13 +44,13 @@ export async function POST(request: Request) {
     return respond(200, { ok: true, already: true });
   }
 
-  // Mark confirmed (service role; recipient is settlement.to_user).
-  const { error: updErr } = await admin
-    .from("settlements")
-    .update({ status: "confirmed", confirmed_at: new Date().toISOString(), confirmed_by: settlement.to_user })
-    .eq("id", settlementId)
-    .eq("status", "pending");
-  if (updErr) return respond(500, { error: updErr.message });
+  // Mark confirmed via a SECURITY DEFINER RPC so the service role can pass the
+  // settlements_before_write trigger (which requires auth.uid() = recipient).
+  const { error: rpcErr } = await admin.rpc("confirm_settlement_service", {
+    p_settlement: settlementId,
+    p_recipient: settlement.to_user,
+  });
+  if (rpcErr) return respond(500, { error: rpcErr.message });
 
   // Send confirmation push back to the payer.
   if (publicKey && privateKey) {

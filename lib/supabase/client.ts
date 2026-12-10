@@ -1,6 +1,6 @@
 "use client";
 
-import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import { createBrowserClient } from "@supabase/ssr";
 import { isCloudConfigured, supabaseAnonKey, supabaseUrl } from "./config";
 
 /**
@@ -10,23 +10,18 @@ import { isCloudConfigured, supabaseAnonKey, supabaseUrl } from "./config";
  *
  * This module is imported lazily (see `lib/store.tsx`), so the SDK only ships
  * in the chunk that cloud sessions actually load.
+ *
+ * We use @supabase/ssr's browser client so the session lives in cookies that
+ * the Next.js middleware can read for server-side auth redirects.
  */
-let browserClient: SupabaseClient | null = null;
+let browserClient: ReturnType<typeof createBrowserClient> | null = null;
 
-export function supabase(): SupabaseClient {
+export function supabase(): ReturnType<typeof createBrowserClient> {
   if (!isCloudConfigured) {
     throw new Error("Supabase is not configured — add the project URL and anon key to .env.local.");
   }
   if (!browserClient) {
-    browserClient = createClient(supabaseUrl as string, supabaseAnonKey as string, {
-      auth: {
-        persistSession: true,
-        autoRefreshToken: true,
-        detectSessionInUrl: true,
-        flowType: "pkce",
-      },
-      realtime: { params: { eventsPerSecond: 4 } },
-    });
+    browserClient = createBrowserClient(supabaseUrl as string, supabaseAnonKey as string);
   }
   return browserClient;
 }
