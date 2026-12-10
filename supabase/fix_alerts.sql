@@ -55,6 +55,56 @@ alter table public.group_alerts drop constraint if exists group_alerts_day_of_mo
 alter table public.group_alerts add constraint group_alerts_day_of_month_check
   check (day_of_month between 1 and 28);
 
+-- 2b. Schedule type: 'once' (exact date), 'weekly' (day of week) or
+--     'monthly' (day 1–28). `due_date` and `day_of_week` are nullable and are
+--     used by one schedule each.
+alter table public.group_alerts add column if not exists schedule_type text;
+alter table public.group_alerts add column if not exists due_date date;
+alter table public.group_alerts add column if not exists day_of_week smallint;
+
+-- Old rows only carry `recurrence`. Copy it once, then default to monthly.
+do $$
+begin
+  if exists (
+    select 1 from information_schema.columns
+    where table_schema = 'public'
+      and table_name = 'group_alerts'
+      and column_name = 'recurrence'
+  ) then
+    execute 'update public.group_alerts set schedule_type = recurrence::text where schedule_type is null';
+  end if;
+end $$;
+
+update public.group_alerts set schedule_type = 'monthly' where schedule_type is null;
+update public.group_alerts
+  set due_date = target_date
+  where schedule_type = 'once' and due_date is null;
+update public.group_alerts
+  set day_of_week = extract(dow from target_date)::smallint
+  where schedule_type = 'weekly' and day_of_week is null;
+
+alter table public.group_alerts alter column schedule_type set default 'monthly';
+alter table public.group_alerts alter column schedule_type set not null;
+
+alter table public.group_alerts drop constraint if exists group_alerts_schedule_type_check;
+alter table public.group_alerts add constraint group_alerts_schedule_type_check
+  check (schedule_type in ('once', 'weekly', 'monthly'));
+
+alter table public.group_alerts drop constraint if exists group_alerts_day_of_week_check;
+alter table public.group_alerts add constraint group_alerts_day_of_week_check
+  check (day_of_week between 0 and 6);
+
+alter table public.group_alerts drop constraint if exists group_alerts_once_due_date_check;
+alter table public.group_alerts add constraint group_alerts_once_due_date_check
+  check (schedule_type <> 'once' or due_date is not null);
+
+comment on column public.group_alerts.schedule_type is
+  'once = exact due_date, weekly = day_of_week, monthly = day_of_month.';
+comment on column public.group_alerts.due_date is
+  'The exact date for a one-time alert. The cron turns the alert off after it fires.';
+comment on column public.group_alerts.day_of_week is
+  'Weekday 0 (Sunday) to 6 (Saturday) for a weekly alert.';
+
 -- Master switch lives on the space.
 alter table public.groups add column if not exists alerts_enabled boolean not null default true;
 

@@ -35,6 +35,25 @@ function diffDays(target: string, today: string): number {
   return Math.round(ms / (1000 * 60 * 60 * 24));
 }
 
+type ScheduleType = "once" | "weekly" | "monthly";
+
+/** Old rows carry only `recurrence`; new rows carry `schedule_type`. */
+function scheduleOf(row: { schedule_type?: string | null; recurrence?: string | null }): ScheduleType {
+  if (row.schedule_type === "once" || row.schedule_type === "weekly" || row.schedule_type === "monthly") {
+    return row.schedule_type;
+  }
+  if (row.recurrence === "once" || row.recurrence === "weekly" || row.recurrence === "monthly") {
+    return row.recurrence;
+  }
+  return "monthly";
+}
+
+function advanceTarget(target: string, schedule: ScheduleType): string {
+  if (schedule === "weekly") return addDays(target, 7);
+  if (schedule === "monthly") return addMonths(target, 1);
+  return target;
+}
+
 function messageFor(daysLeft: number, title: string, locale: "en" | "ar"): { title: string; body: string } {
   if (locale === "ar") {
     if (daysLeft === 0) return { title: "MIZAN", body: `تنبيه: اليوم موعد ${title}` };
@@ -69,7 +88,9 @@ export async function GET(request: Request) {
 
   const { data: alerts, error } = await admin
     .from("group_alerts")
-    .select("id,group_id,title,target_date,notify_days_before,recurrence,is_active,last_sent_date")
+    .select(
+      "id,group_id,title,target_date,notify_days_before,schedule_type,day_of_week,recurrence,is_active,last_sent_date",
+    )
     .eq("is_active", true);
   if (error) return respond(500, { error: error.message });
 
@@ -89,8 +110,28 @@ export async function GET(request: Request) {
 
   for (const alert of alerts ?? []) {
     if (offGroups.has(alert.group_id)) continue;
-    const daysLeft = diffDays(alert.target_date, today);
-    if (daysLeft < 0 || daysLeft > alert.notify_days_before) continue;
+    const schedule = scheduleOf(alert);
+
+    // A one-time alert that is past turns itself off. A repeating alert that
+    // was missed moves to its next date, so it never stalls in the past.
+    let target: string = alert.target_date;
+    let daysLeft = diffDays(target, today);
+    if (schedule === "once") {
+      if (daysLeft < 0) {
+        await admin.from("group_alerts").update({ is_active: false }).eq("id", alert.id);
+        continue;
+      }
+    } else if (daysLeft < 0) {
+      let guard = 0;
+      while (daysLeft < 0 && guard < 120) {
+        target = advanceTarget(target, schedule);
+        daysLeft = diffDays(target, today);
+        guard += 1;
+      }
+      await admin.from("group_alerts").update({ target_date: target }).eq("id", alert.id);
+    }
+
+    if (daysLeft > alert.notify_days_before) continue;
     if (alert.last_sent_date === today) continue;
 
     // Get active group members.
@@ -138,15 +179,13 @@ export async function GET(request: Request) {
       );
     }
 
-    // Update alert state.
+    // Update alert state. A one-time alert switches itself off after it fires.
     const update: Record<string, unknown> = { last_sent_date: today };
     if (daysLeft === 0) {
-      if (alert.recurrence === "weekly") {
-        update.target_date = addDays(alert.target_date, 7);
-      } else if (alert.recurrence === "monthly") {
-        update.target_date = addMonths(alert.target_date, 1);
-      } else {
+      if (schedule === "once") {
         update.is_active = false;
+      } else {
+        update.target_date = advanceTarget(target, schedule);
       }
     }
     await admin.from("group_alerts").update(update).eq("id", alert.id);

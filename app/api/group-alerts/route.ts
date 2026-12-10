@@ -55,8 +55,54 @@ function dayFromDate(value: string | null | undefined): number | null {
   return Number.isFinite(day) && day >= 1 && day <= 31 ? Math.min(day, 28) : null;
 }
 
-function withDay<T extends { target_date: string; day_of_month: number | null }>(row: T): T {
-  return { ...row, day_of_month: row.day_of_month ?? dayFromDate(row.target_date) };
+type ScheduleType = "once" | "weekly" | "monthly";
+
+const isScheduleType = (value: unknown): value is ScheduleType =>
+  value === "once" || value === "weekly" || value === "monthly";
+
+const isIsoDate = (value: string): boolean =>
+  /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(new Date(`${value}T00:00:00.000Z`).getTime());
+
+/** The next calendar day (UTC), today included, that falls on weekday `day` (0–6). */
+function nextWeekdayDate(day: number): string {
+  const now = new Date();
+  const today = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+  const current = new Date(today).getUTCDay();
+  return new Date(today + ((day - current + 7) % 7) * 86_400_000).toISOString().slice(0, 10);
+}
+
+type AlertRow = {
+  id?: string;
+  target_date: string;
+  day_of_month?: number | null;
+  day_of_week?: number | null;
+  due_date?: string | null;
+  schedule_type?: string | null;
+  recurrence?: string | null;
+};
+
+/**
+ * Fills the schedule fields for the client. Old rows only carry `recurrence`,
+ * and a monthly row may only carry `day_of_month` — both keep working.
+ */
+function withSchedule<T extends AlertRow>(row: T) {
+  const scheduleType: ScheduleType = isScheduleType(row.schedule_type)
+    ? row.schedule_type
+    : isScheduleType(row.recurrence)
+      ? row.recurrence
+      : "monthly";
+  return {
+    ...row,
+    schedule_type: scheduleType,
+    due_date: row.due_date ?? (scheduleType === "once" ? row.target_date : null),
+    day_of_week:
+      typeof row.day_of_week === "number"
+        ? row.day_of_week
+        : scheduleType === "weekly"
+          ? new Date(`${row.target_date}T00:00:00.000Z`).getUTCDay()
+          : null,
+    day_of_month: row.day_of_month ?? dayFromDate(row.target_date),
+  };
 }
 
 export async function GET(request: Request) {
@@ -70,14 +116,14 @@ export async function GET(request: Request) {
   const [{ data: alerts, error: qErr }, { data: group }] = await Promise.all([
     admin
       .from("group_alerts")
-      .select("id,title,target_date,day_of_month,notify_days_before,recurrence,is_active")
+      .select("id,title,target_date,day_of_month,day_of_week,due_date,schedule_type,notify_days_before,recurrence,is_active")
       .eq("group_id", groupId)
       .order("created_at", { ascending: false }),
     admin.from("groups").select("alerts_enabled").eq("id", groupId).maybeSingle(),
   ]);
   if (qErr) return respond(500, { error: qErr.message });
   return respond(200, {
-    alerts: (alerts ?? []).map(withDay),
+    alerts: (alerts ?? []).map(withSchedule),
     enabled: (group as { alerts_enabled?: boolean } | null)?.alerts_enabled !== false,
   });
 }
@@ -90,9 +136,12 @@ export async function POST(request: Request) {
     groupId?: string;
     title?: string;
     day_of_month?: number;
+    day_of_week?: number;
+    due_date?: string;
     target_date?: string;
     notify_days_before?: number;
     recurrence?: string;
+    schedule_type?: string;
   };
   const groupId = typeof body.groupId === "string" ? body.groupId.trim() : "";
   const title = typeof body.title === "string" ? body.title.trim() : "";
@@ -100,12 +149,32 @@ export async function POST(request: Request) {
   if (title.length > 120) return respond(400, { error: "Title is too long." });
   if (!(await memberRole(admin, groupId, user.id))) return respond(403, { error: "Members only." });
 
+  const scheduleType: ScheduleType = isScheduleType(body.schedule_type)
+    ? body.schedule_type
+    : isScheduleType(body.recurrence)
+      ? body.recurrence
+      : "monthly";
+
   const day =
     typeof body.day_of_month === "number" && Number.isFinite(body.day_of_month)
       ? Math.min(28, Math.max(1, Math.round(body.day_of_month)))
       : null;
-  const targetDate = day ? nextTargetDate(day) : (body.target_date ?? "").trim();
-  if (!targetDate) return respond(400, { error: "Missing fields." });
+  const weekday =
+    typeof body.day_of_week === "number" && Number.isFinite(body.day_of_week)
+      ? Math.min(6, Math.max(0, Math.round(body.day_of_week)))
+      : null;
+  const dueDate = typeof body.due_date === "string" ? body.due_date.trim() : "";
+
+  let targetDate: string;
+  if (scheduleType === "once") {
+    if (!isIsoDate(dueDate)) return respond(400, { error: "Pick a valid date.", code: "date" });
+    targetDate = dueDate;
+  } else if (scheduleType === "weekly") {
+    if (weekday === null) return respond(400, { error: "Pick a weekday.", code: "weekday" });
+    targetDate = nextWeekdayDate(weekday);
+  } else {
+    targetDate = nextTargetDate(day ?? 1);
+  }
 
   const { count } = await admin
     .from("group_alerts")
@@ -116,7 +185,6 @@ export async function POST(request: Request) {
   }
 
   const notify = typeof body.notify_days_before === "number" ? body.notify_days_before : 3;
-  const recurrence = day ? "monthly" : typeof body.recurrence === "string" ? body.recurrence : "once";
 
   const { data, error: insErr } = await admin
     .from("group_alerts")
@@ -125,12 +193,15 @@ export async function POST(request: Request) {
       created_by: user.id,
       title,
       target_date: targetDate,
-      day_of_month: day,
+      schedule_type: scheduleType,
+      due_date: scheduleType === "once" ? dueDate : null,
+      day_of_week: scheduleType === "weekly" ? weekday : null,
+      day_of_month: scheduleType === "monthly" ? day ?? 1 : null,
       notify_days_before: Math.min(10, Math.max(0, notify)),
-      recurrence,
+      recurrence: scheduleType,
       is_active: true,
     })
-    .select("id,title,target_date,day_of_month,notify_days_before,recurrence,is_active")
+    .select("id,title,target_date,day_of_month,day_of_week,due_date,schedule_type,notify_days_before,recurrence,is_active")
     .single();
   if (insErr) {
     if (insErr.message.includes("MZN_ALERT_LIMIT")) {
@@ -138,7 +209,7 @@ export async function POST(request: Request) {
     }
     return respond(500, { error: insErr.message });
   }
-  return respond(200, { alert: withDay(data as { target_date: string; day_of_month: number | null }) });
+  return respond(200, { alert: withSchedule(data as AlertRow) });
 }
 
 export async function PATCH(request: Request) {
@@ -180,10 +251,10 @@ export async function PATCH(request: Request) {
     .from("group_alerts")
     .update(patch)
     .eq("id", id)
-    .select("id,title,target_date,day_of_month,notify_days_before,recurrence,is_active")
+    .select("id,title,target_date,day_of_month,day_of_week,due_date,schedule_type,notify_days_before,recurrence,is_active")
     .single();
   if (updErr) return respond(500, { error: updErr.message });
-  return respond(200, { alert: withDay(data as { target_date: string; day_of_month: number | null }) });
+  return respond(200, { alert: withSchedule(data as AlertRow) });
 }
 
 export async function DELETE(request: Request) {

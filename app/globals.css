@@ -172,6 +172,14 @@ html[lang="ar"] .tabular-nums {
     border-color: rgb(var(--line) / var(--line-alpha));
   }
 
+  /* Compact inline action (icon buttons inside rows). It keeps the desktop
+     height on mobile, so rows do not grow. */
+  .btn-compact {
+    @apply inline-flex select-none items-center justify-center gap-1 rounded-full px-2 py-1 text-[11px] font-medium
+      text-muted transition duration-200 hover:bg-raised/70 hover:text-ink
+      focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/60 disabled:cursor-not-allowed disabled:opacity-50;
+  }
+
   .divide-hair > * + * {
     border-top: 1px solid rgb(var(--line) / var(--line-alpha));
   }
@@ -250,19 +258,36 @@ html[lang="ar"] .tabular-nums {
     -webkit-backdrop-filter: none;
   }
 
-  button,
-  [role="button"],
-  .btn,
+  /* Primary actions and text fields reach the 44px touch target. Switches,
+     segmented pills and compact inline buttons keep their desktop shape. */
+  button:not([role="switch"]):not([role="tab"]):not(.btn-compact),
+  [role="button"]:not([role="switch"]):not([role="tab"]),
+  .btn:not([role="switch"]):not(.btn-compact),
   input,
   select,
   textarea {
     min-height: 44px;
   }
 
-  button:not(.absolute),
-  [role="button"],
-  .btn {
+  button:not(.absolute):not([role="switch"]):not([role="tab"]):not(.btn-compact),
+  [role="button"]:not([role="switch"]):not([role="tab"]),
+  .btn:not([role="switch"]):not(.btn-compact) {
     min-width: 44px;
+  }
+
+  /* Switches stay sleek (~24px tall). The width already gives a wide tap area. */
+  [role="switch"] {
+    min-height: 24px;
+    height: 24px;
+    padding-block: 0;
+  }
+
+  /* Segmented tab / pill buttons keep their natural size. */
+  [role="tablist"],
+  [role="tab"],
+  .btn-compact {
+    min-height: 0;
+    min-width: 0;
   }
 
   .chip {

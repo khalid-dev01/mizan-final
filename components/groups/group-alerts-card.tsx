@@ -2,17 +2,33 @@
 
 import { ChevronDown, Plus, Trash2, TriangleAlert } from "lucide-react";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { Field, Switch } from "@/components/ui/primitives";
+import { Field, Segmented, Switch } from "@/components/ui/primitives";
 import { useMizanUi } from "@/lib/store";
 import { supabase } from "@/lib/supabase/client";
 import { isCloudConfigured } from "@/lib/supabase/config";
 
 const MAX_ALERTS = 10;
 
+type ScheduleType = "once" | "weekly" | "monthly";
+
+const WEEKDAY_KEYS = [
+  "group.alertsWeekday0",
+  "group.alertsWeekday1",
+  "group.alertsWeekday2",
+  "group.alertsWeekday3",
+  "group.alertsWeekday4",
+  "group.alertsWeekday5",
+  "group.alertsWeekday6",
+] as const;
+
 interface GroupAlert {
   id: string;
   title: string;
+  schedule_type: ScheduleType;
+  due_date: string | null;
+  day_of_week: number | null;
   day_of_month: number | null;
+  target_date: string;
   notify_days_before: number;
   is_active: boolean;
 }
@@ -28,9 +44,10 @@ async function authHeader(): Promise<Record<string, string>> {
 }
 
 /**
- * "Alerts & Reminders" card inside a space. Members add a monthly reminder
- * (title + day 1–28), toggle it, or delete it. Admins also get the master
- * switch that pauses every alert push for the space.
+ * "Alerts & Reminders" card inside a space. Members add a reminder with one of
+ * three schedules — a single date, a weekday, or a day 1–28 of each month — then
+ * toggle or delete it. Admins also get the master switch that pauses every alert
+ * push for the space.
  */
 export function GroupAlertsCard({ groupId, isAdmin }: { groupId: string; isAdmin: boolean }) {
   const { t, toast } = useMizanUi();
@@ -41,7 +58,10 @@ export function GroupAlertsCard({ groupId, isAdmin }: { groupId: string; isAdmin
   const [masterSaving, setMasterSaving] = useState(false);
 
   const [title, setTitle] = useState("");
+  const [scheduleType, setScheduleType] = useState<ScheduleType>("monthly");
   const [day, setDay] = useState(1);
+  const [dayOfWeek, setDayOfWeek] = useState(1);
+  const [dueDate, setDueDate] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
 
@@ -95,25 +115,41 @@ export function GroupAlertsCard({ groupId, isAdmin }: { groupId: string; isAdmin
       setError(t("group.alertsTitleRequired"));
       return;
     }
+    if (scheduleType === "once" && !dueDate) {
+      setError(t("group.alertsDueDateRequired"));
+      return;
+    }
     setSaving(true);
     setError("");
     try {
+      const payload: Record<string, unknown> = {
+        groupId,
+        title: clean,
+        schedule_type: scheduleType,
+      };
+      if (scheduleType === "once") payload.due_date = dueDate;
+      if (scheduleType === "weekly") payload.day_of_week = dayOfWeek;
+      if (scheduleType === "monthly") payload.day_of_month = day;
+
       const res = await fetch("/api/group-alerts", {
         method: "POST",
         headers: { "content-type": "application/json", ...(await authHeader()) },
-        body: JSON.stringify({ groupId, title: clean, day_of_month: day }),
+        body: JSON.stringify(payload),
       });
       if (!res.ok) {
         const json = (await res.json().catch(() => ({}))) as { error?: string; code?: string };
         setError(
           json.code === "limit"
             ? t("group.alertsLimit", { n: MAX_ALERTS })
-            : json.error || t("group.alertsSaveFailed"),
+            : json.code === "date"
+              ? t("group.alertsDueDateRequired")
+              : json.error || t("group.alertsSaveFailed"),
         );
         return;
       }
       setTitle("");
       setDay(1);
+      setDueDate("");
       await fetchAlerts();
       toast(t("group.alertsSaved"));
     } catch {
@@ -159,6 +195,29 @@ export function GroupAlertsCard({ groupId, isAdmin }: { groupId: string; isAdmin
     } catch {
       setError(t("group.alertsDeleteFailed"));
     }
+  };
+
+  const weekdayLabel = (value: number | null) =>
+    typeof value === "number" && value >= 0 && value <= 6 ? t(WEEKDAY_KEYS[value]) : "—";
+
+  const scheduleLine = (alert: GroupAlert) => {
+    if (alert.schedule_type === "once") {
+      return (
+        <>
+          <span>{t("group.alertsOnceOn")}</span>{" "}
+          <span className="num text-muted">{alert.due_date ?? alert.target_date}</span>
+        </>
+      );
+    }
+    if (alert.schedule_type === "weekly") {
+      return (
+        <>
+          <span>{t("group.alertsWeeklyOn")}</span>{" "}
+          <span className="text-muted">{weekdayLabel(alert.day_of_week)}</span>
+        </>
+      );
+    }
+    return <span>{t("group.alertsDay", { n: alert.day_of_month ?? "—" })}</span>;
   };
 
   return (
@@ -213,9 +272,7 @@ export function GroupAlertsCard({ groupId, isAdmin }: { groupId: string; isAdmin
                     >
                       <div className="min-w-0 flex-1">
                         <p className="truncate text-[11.5px] font-medium text-ink">{alert.title}</p>
-                        <p className="text-[9.5px] text-faint">
-                          {t("group.alertsDay", { n: alert.day_of_month ?? "—" })}
-                        </p>
+                        <p className="text-[9.5px] text-faint">{scheduleLine(alert)}</p>
                       </div>
                       <div className="flex items-center gap-2">
                         <Switch
@@ -226,7 +283,7 @@ export function GroupAlertsCard({ groupId, isAdmin }: { groupId: string; isAdmin
                         <button
                           type="button"
                           onClick={() => void deleteAlert(alert)}
-                          className="btn-quiet flex min-h-[44px] min-w-[44px] items-center justify-center gap-1 px-2 text-[9.5px] text-rose/80 hover:text-rose"
+                          className="btn-compact min-h-[36px] min-w-[36px] text-rose/80 hover:text-rose"
                           aria-label={t("group.alertsDelete")}
                         >
                           <Trash2 size={12} />
@@ -237,19 +294,70 @@ export function GroupAlertsCard({ groupId, isAdmin }: { groupId: string; isAdmin
               </div>
 
               <form onSubmit={addAlert} className="space-y-2.5 border-t border-line/10 pt-3">
-                <div className="grid gap-2.5 sm:grid-cols-[1fr_120px]">
-                  <Field label={t("group.alertsTitleLabel")}>
+                <Field label={t("group.alertsTitleLabel")}>
+                  <input
+                    className="field"
+                    value={title}
+                    maxLength={120}
+                    onChange={(event) => {
+                      setTitle(event.target.value);
+                      setError("");
+                    }}
+                    placeholder={t("group.alertsTitlePlaceholder")}
+                  />
+                </Field>
+
+                <div>
+                  <span className="mb-1.5 block text-[11px] font-medium uppercase tracking-[0.12em] text-faint">
+                    {t("group.alertsScheduleLabel")}
+                  </span>
+                  <Segmented
+                    size="sm"
+                    className="w-full justify-between"
+                    value={scheduleType}
+                    onChange={(next) => {
+                      setScheduleType(next);
+                      setError("");
+                    }}
+                    options={[
+                      { value: "once", label: t("group.alertsOnce") },
+                      { value: "weekly", label: t("group.alertsWeekly") },
+                      { value: "monthly", label: t("group.alertsMonthly") },
+                    ]}
+                  />
+                </div>
+
+                {scheduleType === "once" && (
+                  <Field label={t("group.alertsDueDateLabel")}>
                     <input
-                      className="field"
-                      value={title}
-                      maxLength={120}
+                      type="date"
+                      className="field num"
+                      value={dueDate}
                       onChange={(event) => {
-                        setTitle(event.target.value);
+                        setDueDate(event.target.value);
                         setError("");
                       }}
-                      placeholder={t("group.alertsTitlePlaceholder")}
                     />
                   </Field>
+                )}
+
+                {scheduleType === "weekly" && (
+                  <Field label={t("group.alertsWeekdayLabel")}>
+                    <select
+                      className="field"
+                      value={dayOfWeek}
+                      onChange={(event) => setDayOfWeek(Number(event.target.value))}
+                    >
+                      {WEEKDAY_KEYS.map((key, index) => (
+                        <option key={key} value={index}>
+                          {t(key)}
+                        </option>
+                      ))}
+                    </select>
+                  </Field>
+                )}
+
+                {scheduleType === "monthly" && (
                   <Field label={t("group.alertsDayLabel")}>
                     <select
                       className="field"
@@ -263,7 +371,8 @@ export function GroupAlertsCard({ groupId, isAdmin }: { groupId: string; isAdmin
                       ))}
                     </select>
                   </Field>
-                </div>
+                )}
+
                 {error && (
                   <p
                     role="alert"
