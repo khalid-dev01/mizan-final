@@ -643,6 +643,54 @@ export async function removeMemberRow(groupId: string, userId: string): Promise<
   if (error) fail(error, "Could not remove the member");
 }
 
+export interface GroupSettingsPatch {
+  name?: string;
+  emoji?: string;
+  description?: string;
+}
+
+/** RPC `update_group_settings` — the database rejects non-admins. */
+export async function updateGroupSettingsRow(
+  groupId: string,
+  patch: GroupSettingsPatch,
+): Promise<void> {
+  const { error } = await supabase().rpc("update_group_settings", {
+    p_group: groupId,
+    p_name: patch.name ?? null,
+    p_emoji: patch.emoji ?? null,
+    p_description: patch.description ?? null,
+  });
+  if (error) fail(error, "Could not save the space settings");
+}
+
+/** RPC `set_group_member_role` — admins promote/demote; the last admin is protected. */
+export async function setMemberRoleRow(
+  groupId: string,
+  userId: string,
+  role: "admin" | "member",
+): Promise<void> {
+  const { error } = await supabase().rpc("set_group_member_role", {
+    p_group: groupId,
+    p_user: userId,
+    p_role: role,
+  });
+  if (error) {
+    if (error.message.includes("MZN_LAST_ADMIN")) throw new CloudError("last-admin");
+    fail(error, "Could not change that member's role");
+  }
+}
+
+/** RPC `delete_group` — admins only, and only when every net balance is zero. */
+export async function deleteGroupRow(groupId: string): Promise<void> {
+  const { error } = await supabase().rpc("delete_group", { p_group: groupId });
+  if (error) {
+    if (error.message.includes("MZN_UNSETTLED_BALANCES")) throw new CloudError("unsettled-balances");
+    if (error.message.includes("MZN_PENDING_SETTLEMENTS")) throw new CloudError("pending-settlements");
+    if (error.message.includes("MZN_FORBIDDEN")) throw new CloudError("not-admin");
+    fail(error, "Could not delete the space");
+  }
+}
+
 export async function setReceiptPolicyRow(groupId: string, policy: ReceiptPolicy): Promise<void> {
   const { error } = await supabase()
     .from("groups")

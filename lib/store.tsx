@@ -36,6 +36,7 @@ import type {
   Group,
   GroupMember,
   Locale,
+  MemberRole,
   PersonalTxn,
   Preferences,
   Profile,
@@ -118,7 +119,16 @@ export interface QuickAddPreset {
 
 interface ActionResult {
   ok: boolean;
-  reason?: "admin" | "blocked" | "invalid-code" | "already-member" | "amount" | "not-found";
+  reason?:
+    | "admin"
+    | "blocked"
+    | "invalid-code"
+    | "already-member"
+    | "amount"
+    | "not-found"
+    | "last-admin"
+    | "balances"
+    | "pending";
   id?: string;
 }
 
@@ -177,6 +187,12 @@ export interface MizanContextValue {
   removeMember: (groupId: string, userId: string) => ActionResult;
   setReceiptPolicy: (groupId: string, policy: ReceiptPolicy) => ActionResult;
   setPublicBalances: (groupId: string, enabled: boolean) => ActionResult;
+  /** Admins only: edit the space name and icon. */
+  updateGroupDetails: (groupId: string, patch: { name: string; emoji: string }) => Promise<ActionResult>;
+  /** Admins only: promote a member, or demote an admin (never the last one). */
+  setMemberRole: (groupId: string, userId: string, role: MemberRole) => Promise<ActionResult>;
+  /** Admins only: delete the space when every net balance is zero. */
+  deleteGroup: (groupId: string) => Promise<ActionResult>;
   requestSettlement: (input: { groupId: string; from: string; to: string; amount: number; note: string }) => ActionResult;
   confirmSettlement: (id: string) => void;
   declineSettlement: (id: string) => void;
@@ -1414,6 +1430,175 @@ export function MizanProvider({ children }: { children: ReactNode }) {
     [cloudMode, makeAudit, refreshFromCloud, state.groups, state.profile.id, state.profile.name, toast],
   );
 
+  const updateGroupDetails = useCallback<MizanContextValue["updateGroupDetails"]>(
+    async (groupId, patch) => {
+      const group = state.groups.find((g) => g.id === groupId);
+      if (!group) return { ok: false, reason: "not-found" };
+      const me = group.members.find((m) => m.userId === state.profile.id);
+      if (me?.role !== "admin") return { ok: false, reason: "admin" };
+
+      const name = patch.name.trim();
+      const emoji = patch.emoji.trim() || group.emoji;
+      if (name.length < 2 || name.length > 80) return { ok: false, reason: "amount" };
+
+      if (cloudMode) {
+        try {
+          const api = await cloudApi();
+          await api.updateGroupSettingsRow(groupId, { name, emoji });
+          await refreshFromCloud(true);
+          return { ok: true };
+        } catch (error) {
+          toast(describeError(error), "warn");
+          return { ok: false, reason: "not-found" };
+        }
+      }
+
+      setState((prev) => ({
+        ...prev,
+        groups: prev.groups.map((g) =>
+          g.id === groupId ? { ...g, name, emoji, description: g.description } : g,
+        ),
+        audit: [
+          makeAudit({
+            groupId,
+            entity: "settings",
+            entityId: groupId,
+            action: "settings.updated",
+            actorId: prev.profile.id,
+            actorName: prev.profile.name,
+            summary: "Space name and icon updated",
+            before: { name: group.name, emoji: group.emoji },
+            after: { name, emoji },
+          }),
+          ...prev.audit,
+        ],
+      }));
+
+      return { ok: true };
+    },
+    [cloudMode, makeAudit, refreshFromCloud, state.groups, state.profile.id, state.profile.name, toast],
+  );
+
+  const setMemberRole = useCallback<MizanContextValue["setMemberRole"]>(
+    async (groupId, userId, role) => {
+      const group = state.groups.find((g) => g.id === groupId);
+      if (!group) return { ok: false, reason: "not-found" };
+      const me = group.members.find((m) => m.userId === state.profile.id);
+      if (me?.role !== "admin") return { ok: false, reason: "admin" };
+      const target = group.members.find((m) => m.userId === userId);
+      if (!target) return { ok: false, reason: "not-found" };
+      if (target.role === role) return { ok: true };
+
+      // Every space keeps at least one admin.
+      if (
+        role !== "admin" &&
+        target.role === "admin" &&
+        group.members.filter((m) => m.role === "admin" && m.userId !== userId).length === 0
+      ) {
+        return { ok: false, reason: "last-admin" };
+      }
+
+      if (cloudMode) {
+        try {
+          const api = await cloudApi();
+          await api.setMemberRoleRow(groupId, userId, role);
+          await refreshFromCloud(true);
+          return { ok: true };
+        } catch (error) {
+          const message = describeError(error).toLowerCase();
+          if (message.includes("last-admin")) return { ok: false, reason: "last-admin" };
+          toast(describeError(error), "warn");
+          return { ok: false, reason: "not-found" };
+        }
+      }
+
+      setState((prev) => ({
+        ...prev,
+        groups: prev.groups.map((g) =>
+          g.id === groupId
+            ? {
+                ...g,
+                members: g.members.map((m) => (m.userId === userId ? { ...m, role } : m)),
+              }
+            : g,
+        ),
+        audit: [
+          makeAudit({
+            groupId,
+            entity: "settings",
+            entityId: userId,
+            action: "settings.updated",
+            actorId: prev.profile.id,
+            actorName: prev.profile.name,
+            summary: `${target.name} is now ${role}`,
+            before: { role: target.role },
+            after: { role },
+          }),
+          ...prev.audit,
+        ],
+      }));
+
+      return { ok: true };
+    },
+    [cloudMode, makeAudit, refreshFromCloud, state.groups, state.profile.id, state.profile.name, toast],
+  );
+
+  const deleteGroup = useCallback<MizanContextValue["deleteGroup"]>(
+    async (groupId) => {
+      const group = state.groups.find((g) => g.id === groupId);
+      if (!group) return { ok: false, reason: "not-found" };
+      const me = group.members.find((m) => m.userId === state.profile.id);
+      if (me?.role !== "admin") return { ok: false, reason: "admin" };
+
+      // A space can only go when it is fully settled.
+      const expenses = state.expenses.filter((e) => e.groupId === groupId);
+      const settlements = state.settlements.filter((s) => s.groupId === groupId);
+      const balances = computeBalances(expenses, settlements);
+      if (Object.values(balances).some((net) => Math.abs(net) > 0.005)) {
+        return { ok: false, reason: "balances" };
+      }
+      if (settlements.some((s) => s.status === "pending")) {
+        return { ok: false, reason: "pending" };
+      }
+
+      if (cloudMode) {
+        try {
+          const api = await cloudApi();
+          await api.deleteGroupRow(groupId);
+          await refreshFromCloud(true);
+          return { ok: true };
+        } catch (error) {
+          const message = describeError(error).toLowerCase();
+          if (message.includes("unsettled-balances")) return { ok: false, reason: "balances" };
+          if (message.includes("pending-settlements")) return { ok: false, reason: "pending" };
+          if (message.includes("not-admin")) return { ok: false, reason: "admin" };
+          toast(describeError(error), "warn");
+          return { ok: false, reason: "not-found" };
+        }
+      }
+
+      setState((prev) => ({
+        ...prev,
+        groups: prev.groups.filter((g) => g.id !== groupId),
+        expenses: prev.expenses.filter((e) => e.groupId !== groupId),
+        settlements: prev.settlements.filter((s) => s.groupId !== groupId),
+        audit: prev.audit.filter((entry) => entry.groupId !== groupId),
+        notifications: prev.notifications.filter((n) => n.groupId !== groupId),
+      }));
+
+      return { ok: true };
+    },
+    [
+      cloudMode,
+      refreshFromCloud,
+      state.expenses,
+      state.groups,
+      state.profile.id,
+      state.settlements,
+      toast,
+    ],
+  );
+
   /* -------------------------------- settlements ------------------------------- */
   const requestSettlement = useCallback<MizanContextValue["requestSettlement"]>(
     (input) => {
@@ -1773,6 +1958,9 @@ export function MizanProvider({ children }: { children: ReactNode }) {
     removeMember,
     setReceiptPolicy,
     setPublicBalances,
+    updateGroupDetails,
+    setMemberRole,
+    deleteGroup,
     requestSettlement,
     confirmSettlement,
     declineSettlement,

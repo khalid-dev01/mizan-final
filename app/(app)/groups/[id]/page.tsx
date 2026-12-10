@@ -19,6 +19,7 @@ import {
   Plus,
   Receipt,
   Scale,
+  Settings,
   ShieldCheck,
   Trash2,
   UserPlus,
@@ -28,7 +29,7 @@ import { useParams, useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
 import { GroupExpenseForm } from "@/components/expense-form";
 import { ExportMenu } from "@/components/export-menu";
-import { InviteCode } from "@/components/groups/group-dialogs";
+import { GroupSettingsDialog, InviteCode } from "@/components/groups/group-dialogs";
 import { AnimatedMoney } from "@/components/ui/motion";
 import {
   Avatar,
@@ -76,6 +77,7 @@ export default function GroupPage() {
   const [composeOpen, setComposeOpen] = useState(false);
   const [editing, setEditing] = useState<Expense | null>(null);
   const [settleTarget, setSettleTarget] = useState<string | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [auditFilter, setAuditFilter] = useState<"all" | "expense" | "settlement" | "member">("all");
 
   if (!group) {
@@ -212,6 +214,17 @@ export default function GroupPage() {
           </div>
         </div>
         <div className="flex items-center gap-2">
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={() => setSettingsOpen(true)}
+              className="flex h-9 w-9 items-center justify-center rounded-full border border-line/10 text-muted transition hover:border-brand/30 hover:text-brand"
+              aria-label={t("group.settingsTitle")}
+              title={t("group.settingsTitle")}
+            >
+              <Settings size={14} />
+            </button>
+          )}
           <ExportMenu onCsv={onCsv} onPdf={onPdf} compact />
           <button type="button" onClick={() => setComposeOpen(true)} className="btn-primary py-2 text-[11px]">
             <Plus size={13} strokeWidth={2.8} />
@@ -219,6 +232,14 @@ export default function GroupPage() {
           </button>
         </div>
       </div>
+
+      {isAdmin && (
+        <GroupSettingsDialog
+          group={group}
+          open={settingsOpen}
+          onClose={() => setSettingsOpen(false)}
+        />
+      )}
 
       {/* position */}
       <div className="grid grid-cols-3 gap-2.5">

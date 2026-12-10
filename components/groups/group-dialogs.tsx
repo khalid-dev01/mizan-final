@@ -1,11 +1,17 @@
 "use client";
 
-import { Check, Copy, Hash, Search, Sparkles, Users } from "lucide-react";
+import { Check, Copy, Hash, Search, ShieldCheck, Sparkles, Trash2, Users } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
 import { Avatar, Badge, Field, Modal, Segmented } from "@/components/ui/primitives";
 import { useMizan } from "@/lib/store";
-import { CURRENCIES, type CurrencyCode, type DirectoryUser, type ReceiptPolicy } from "@/lib/types";
+import {
+  CURRENCIES,
+  type CurrencyCode,
+  type DirectoryUser,
+  type Group,
+  type ReceiptPolicy,
+} from "@/lib/types";
 import { cn, normalizeUsername } from "@/lib/utils";
 
 const EMOJIS = ["🏠", "🌊", "🏙️", "🎓", "✈️", "🏕️", "🧑‍🤝‍🧑", "🎉"];
@@ -382,5 +388,280 @@ export function InviteCode({ code }: { code: string }) {
       {code}
       {copied ? <Check size={10} className="text-brand" /> : <Copy size={10} className="opacity-60" />}
     </button>
+  );
+}
+
+/**
+ * Admin-only drawer: rename the space, promote/demote admins and delete the
+ * space. The database enforces the same rules (see supabase/group_admin_policies.sql),
+ * so a non-admin gets a clean error even if the UI is bypassed.
+ */
+export function GroupSettingsDialog({
+  group,
+  open,
+  onClose,
+}: {
+  group: Group;
+  open: boolean;
+  onClose: () => void;
+}) {
+  const {
+    t,
+    locale,
+    state,
+    groupBalances,
+    updateGroupDetails,
+    setMemberRole,
+    deleteGroup,
+    toast,
+  } = useMizan();
+  const router = useRouter();
+  const me = state.profile;
+  const myRole = group.members.find((member) => member.userId === me.id)?.role;
+  const isAdmin = myRole === "admin";
+  const balances = groupBalances(group.id);
+  const adminCount = group.members.filter((member) => member.role === "admin").length;
+
+  const [name, setName] = useState(group.name);
+  const [emoji, setEmoji] = useState(group.emoji);
+  const [nameError, setNameError] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [confirmName, setConfirmName] = useState("");
+  const [deleteError, setDeleteError] = useState("");
+  const [deleting, setDeleting] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    setName(group.name);
+    setEmoji(group.emoji);
+    setNameError("");
+    setConfirmName("");
+    setDeleteError("");
+  }, [open, group.id, group.name, group.emoji]);
+
+  const saveDetails = async (event: FormEvent) => {
+    event.preventDefault();
+    if (name.trim().length < 2) {
+      setNameError(locale === "ar" ? "أدخل اسماً من حرفين على الأقل." : "Use at least 2 characters.");
+      return;
+    }
+    setSaving(true);
+    try {
+      const result = await updateGroupDetails(group.id, { name, emoji });
+      if (!result.ok) {
+        toast(result.reason === "admin" ? t("toast.notAllowed") : t("toast.notAllowed"), "warn");
+        return;
+      }
+      toast(t("toast.settingsSaved"));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const toggleRole = async (userId: string, role: "admin" | "member") => {
+    const result = await setMemberRole(group.id, userId, role);
+    if (result.ok) {
+      toast(t("toast.roleUpdated"));
+      return;
+    }
+    toast(
+      result.reason === "last-admin" ? t("toast.lastAdmin") : t("toast.notAllowed"),
+      "warn",
+    );
+  };
+
+  const confirmDelete = async () => {
+    setDeleteError("");
+    setDeleting(true);
+    try {
+      const result = await deleteGroup(group.id);
+      if (!result.ok) {
+        if (result.reason === "balances") setDeleteError(t("group.deleteBlocked"));
+        else if (result.reason === "pending") setDeleteError(t("group.deletePending"));
+        else toast(result.reason === "admin" ? t("toast.notAllowed") : t("toast.notAllowed"), "warn");
+        return;
+      }
+      toast(t("toast.groupDeleted"));
+      onClose();
+      router.push("/groups");
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      title={t("group.settingsTitle")}
+      description={t("group.settingsSub")}
+      size="lg"
+    >
+      {!isAdmin ? (
+        <p className="rounded-2xl border border-line/10 bg-sunken/40 px-4 py-3 text-[11.5px] leading-relaxed text-muted">
+          {t("group.settingsOnlyAdmins")}
+        </p>
+      ) : (
+        <div className="space-y-5">
+          {/* General settings */}
+          <form onSubmit={saveDetails} className="space-y-3">
+            <div className="flex items-center gap-2">
+              <ShieldCheck size={13} className="text-brand" />
+              <h3 className="font-display text-[12.5px] font-semibold text-ink">{t("group.general")}</h3>
+            </div>
+            <div className="flex gap-3">
+              <button
+                type="button"
+                className="flex h-[46px] w-[46px] shrink-0 items-center justify-center rounded-2xl border border-brand/30 bg-brand/[0.08] text-xl"
+                aria-label={t("group.iconLabel")}
+                onClick={() => setEmoji(EMOJIS[Math.floor(Math.random() * EMOJIS.length)])}
+              >
+                {emoji}
+              </button>
+              <div className="flex-1">
+                <Field label={t("group.nameLabel")} error={nameError}>
+                  <input
+                    className="field"
+                    value={name}
+                    onChange={(event) => {
+                      setName(event.target.value);
+                      setNameError("");
+                    }}
+                    placeholder={t("groups.namePlaceholder")}
+                  />
+                </Field>
+              </div>
+            </div>
+            <div>
+              <span className="label">{t("group.iconLabel")}</span>
+              <div className="mt-1.5 flex flex-wrap gap-1.5">
+                {EMOJIS.map((option) => (
+                  <button
+                    key={option}
+                    type="button"
+                    onClick={() => setEmoji(option)}
+                    className={cn(
+                      "flex h-9 w-9 items-center justify-center rounded-xl border text-base transition",
+                      emoji === option ? "border-brand/45 bg-brand/10" : "border-line/10 bg-sunken/50",
+                    )}
+                    aria-label={option}
+                  >
+                    {option}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <button type="submit" className="btn-primary w-full py-2.5 text-[11px]" disabled={saving}>
+              <Check size={13} /> {saving ? t("common.loading") : t("group.saveChanges")}
+            </button>
+          </form>
+
+          {/* Admin management */}
+          <div className="border-t border-line/10 pt-4">
+            <div className="flex items-center gap-2">
+              <Users size={13} className="text-brand" />
+              <h3 className="font-display text-[12.5px] font-semibold text-ink">
+                {t("group.adminManagement")}
+              </h3>
+            </div>
+            <p className="mt-1 text-[10px] leading-relaxed text-faint">{t("group.adminHint")}</p>
+            <ul className="mt-2.5 space-y-2">
+              {group.members.map((member) => {
+                const net = balances[member.userId] ?? 0;
+                const isSelf = member.userId === me.id;
+                const onlyAdminLeft = member.role === "admin" && adminCount <= 1;
+                return (
+                  <li
+                    key={member.userId}
+                    className="flex flex-wrap items-center gap-2.5 rounded-2xl border border-line/10 bg-sunken/40 px-3 py-2.5"
+                  >
+                    <Avatar name={member.name} tone={member.avatarTone} size="sm" />
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-[11.5px] font-medium text-ink">
+                        {isSelf ? `${member.name} (${t("common.you")})` : member.name}
+                      </p>
+                      <p className="truncate text-[9.5px] text-faint" dir="ltr">
+                        @{member.username}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <span
+                        className="text-[9.5px] font-semibold tabular-nums"
+                        dir="ltr"
+                      >
+                        <span className={cn(net > 0.005 ? "text-jade" : net < -0.005 ? "text-rose" : "text-faint")}>
+                          {new Intl.NumberFormat(locale === "ar" ? "ar-EG" : "en-US", {
+                            style: "currency",
+                            currency: group.currency,
+                            maximumFractionDigits: 2,
+                          }).format(net)}
+                        </span>
+                      </span>
+                      <Badge tone={member.role === "admin" ? "brand" : "neutral"}>
+                        {member.role === "admin" ? t("group.roleBadgeAdmin") : t("group.roleBadgeMember")}
+                      </Badge>
+                      {member.role === "admin" ? (
+                        <button
+                          type="button"
+                          onClick={() => toggleRole(member.userId, "member")}
+                          disabled={onlyAdminLeft}
+                          title={onlyAdminLeft ? t("group.lastAdminNote") : undefined}
+                          className="btn-ghost px-2 py-1 text-[9.5px] disabled:cursor-not-allowed disabled:opacity-40"
+                        >
+                          {t("group.removeAdmin")}
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => toggleRole(member.userId, "admin")}
+                          className="btn-ghost px-2 py-1 text-[9.5px]"
+                        >
+                          {t("group.makeAdmin")}
+                        </button>
+                      )}
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+            <p className="mt-2 text-[9.5px] leading-relaxed text-faint">{t("group.lastAdminNote")}</p>
+          </div>
+
+          {/* Danger zone */}
+          <div className="rounded-2xl border border-rose/25 bg-rose/[0.05] p-3.5">
+            <div className="flex items-center gap-2">
+              <Trash2 size={13} className="text-rose" />
+              <h3 className="font-display text-[12.5px] font-semibold text-rose">{t("group.dangerZone")}</h3>
+            </div>
+            <p className="mt-1.5 text-[10.5px] leading-relaxed text-muted">{t("group.deleteHint")}</p>
+            <p className="mt-1.5 text-[10px] leading-relaxed text-rose/90">{t("group.deleteBlocked")}</p>
+            <div className="mt-2.5 space-y-2">
+              <input
+                className="field text-[11.5px]"
+                value={confirmName}
+                onChange={(event) => {
+                  setConfirmName(event.target.value);
+                  setDeleteError("");
+                }}
+                placeholder={t("group.deleteConfirmLabel")}
+              />
+              {deleteError && (
+                <p className="rounded-xl border border-rose/25 bg-rose/10 px-3 py-2 text-[10.5px] leading-relaxed text-rose">
+                  {deleteError}
+                </p>
+              )}
+              <button
+                type="button"
+                onClick={confirmDelete}
+                disabled={deleting || confirmName.trim() !== group.name.trim()}
+                className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-rose/40 bg-rose/15 py-2.5 text-[11px] font-semibold text-rose transition hover:bg-rose/20 disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                <Trash2 size={12} /> {deleting ? t("common.loading") : t("group.deleteCta")}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </Modal>
   );
 }

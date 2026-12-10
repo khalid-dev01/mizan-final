@@ -321,6 +321,50 @@ export const dict = {
   "group.removeBlockedLong": { en: "This member still has an open balance or a pending settlement.", ar: "لا يزال لهذا العضو رصيد مفتوح أو تسوية معلّقة." },
   "group.inviteSearchHint": { en: "Search public profiles by @username to add them.", ar: "ابحث في الملفات العامة باسم @المستخدم لإضافتهم." },
 
+  /* ---------------- group settings (admin only) ---------------- */
+  "group.settingsTitle": { en: "Space settings", ar: "إعدادات المساحة" },
+  "group.settingsSub": {
+    en: "Rename the space, manage admins and delete it.",
+    ar: "غيّر اسم المساحة، وأدر المديرين، واحذف المساحة.",
+  },
+  "group.settingsOnlyAdmins": {
+    en: "Only space admins can change these settings.",
+    ar: "مديرو المساحة وحدهم يمكنهم تغيير هذه الإعدادات.",
+  },
+  "group.general": { en: "General settings", ar: "الإعدادات العامة" },
+  "group.nameLabel": { en: "Space name", ar: "اسم المساحة" },
+  "group.iconLabel": { en: "Icon", ar: "الأيقونة" },
+  "group.saveChanges": { en: "Save changes", ar: "حفظ التغييرات" },
+  "group.adminManagement": { en: "Admin management", ar: "إدارة المديرين" },
+  "group.adminHint": {
+    en: "Admins can edit settings, manage members and delete the space.",
+    ar: "يمكن للمديرين تعديل الإعدادات وإدارة الأعضاء وحذف المساحة.",
+  },
+  "group.makeAdmin": { en: "Make admin", ar: "تعيين مديراً" },
+  "group.removeAdmin": { en: "Remove admin", ar: "إزالة الإدارة" },
+  "group.lastAdminNote": {
+    en: "Every space keeps at least one admin, so the last admin cannot be demoted.",
+    ar: "يجب أن يبقى مدير واحد على الأقل في كل مساحة، لذلك لا يمكن إزالة إدارة آخر مدير.",
+  },
+  "group.dangerZone": { en: "Danger zone", ar: "منطقة الخطر" },
+  "group.deleteGroup": { en: "Delete this space", ar: "حذف هذه المساحة" },
+  "group.deleteHint": {
+    en: "Deleting removes the space, its bills and its history for every member. This cannot be undone.",
+    ar: "الحذف يزيل المساحة وفواتيرها وسجلها لكل الأعضاء. لا يمكن التراجع.",
+  },
+  "group.deleteBlocked": {
+    en: "This space cannot be deleted yet. Every member balance must be zero first. Settle all debts and credits, then try again.",
+    ar: "لا يمكن حذف هذه المساحة الآن. يجب أن يكون رصيد كل عضو صفراً أولاً. سوِّ جميع الديون والمستحقات ثم حاول مجدداً.",
+  },
+  "group.deletePending": {
+    en: "A settlement is still waiting for confirmation. Confirm or cancel it, then try again.",
+    ar: "ما زالت هناك تسوية بانتظار التأكيد. أكّدها أو ألغِها ثم حاول مجدداً.",
+  },
+  "group.deleteConfirmLabel": { en: "Type the space name to confirm", ar: "اكتب اسم المساحة للتأكيد" },
+  "group.deleteCta": { en: "Delete forever", ar: "حذف نهائي" },
+  "group.roleBadgeAdmin": { en: "Admin", ar: "مدير" },
+  "group.roleBadgeMember": { en: "Member", ar: "عضو" },
+
   /* ---------------- expense form ---------------- */
   "form.addTitle": { en: "Log an expense", ar: "تسجيل مصروف" },
   "form.editTitle": { en: "Edit expense", ar: "تعديل المصروف" },
@@ -537,6 +581,10 @@ export const dict = {
   "toast.notAllowed": { en: "Only the group admin can do that.", ar: "مدير المجموعة وحده يمكنه ذلك." },
   "toast.inviteInvalid": { en: "That invite code isn't valid.", ar: "رمز الدعوة غير صالح." },
   "toast.alreadyMember": { en: "Already a member of this space.", ar: "عضو بالفعل في هذه المساحة." },
+  "toast.settingsSaved": { en: "Space settings saved", ar: "تم حفظ إعدادات المساحة" },
+  "toast.roleUpdated": { en: "Member role updated", ar: "تم تحديث دور العضو" },
+  "toast.groupDeleted": { en: "Space deleted", ar: "تم حذف المساحة" },
+  "toast.lastAdmin": { en: "A space must keep at least one admin.", ar: "يجب أن يبقى مدير واحد على الأقل في المساحة." },
 
   /* ---------------- delete account ---------------- */
   "delete.title": { en: "Delete account?", ar: "حذف الحساب؟" },
