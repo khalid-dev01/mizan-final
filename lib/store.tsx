@@ -1656,6 +1656,7 @@ export function MizanProvider({ children }: { children: ReactNode }) {
           amount: settlement.amount,
           currency: settlement.currency,
           targetUserId: settlement.to,
+          settlementId: settlement.id,
         });
       });
 

@@ -1,6 +1,6 @@
 /* MIZAN service worker — external web push for the installed mobile app.
  * It caches nothing, so a new deploy never serves stale HTML.
- * Push payload: { title, body, url, icon, tag, locale, dir }
+ * Push payload: { title, body, url, icon, tag, locale, dir, actions, data }
  */
 
 const FALLBACK_URL = "/activity";
@@ -14,6 +14,13 @@ self.addEventListener("activate", (event) => {
   event.waitUntil(self.clients.claim());
 });
 
+// Never serve a cached login screen (or anything else): always hit the network.
+self.addEventListener("fetch", (event) => {
+  if (event.request.mode === "navigate") {
+    event.respondWith(fetch(event.request));
+  }
+});
+
 self.addEventListener("push", (event) => {
   let payload = {};
   if (event.data) {
@@ -25,6 +32,9 @@ self.addEventListener("push", (event) => {
   }
 
   const title = typeof payload.title === "string" && payload.title ? payload.title : "MIZAN";
+  const data = (payload.data && typeof payload.data === "object") ? payload.data : {};
+  const url = typeof data.url === "string" && data.url ? data.url : (typeof payload.url === "string" && payload.url ? payload.url : FALLBACK_URL);
+
   const options = {
     body: typeof payload.body === "string" ? payload.body : "",
     icon: payload.icon || ICON,
@@ -35,25 +45,40 @@ self.addEventListener("push", (event) => {
     dir: payload.locale === "ar" || payload.dir === "rtl" ? "rtl" : "ltr",
     vibrate: [80, 40, 80],
     timestamp: Date.now(),
-    data: { url: typeof payload.url === "string" && payload.url ? payload.url : FALLBACK_URL },
+    actions: Array.isArray(payload.actions) ? payload.actions : [],
+    data: { ...data, url },
   };
 
   event.waitUntil(self.registration.showNotification(title, options));
 });
 
 self.addEventListener("notificationclick", (event) => {
+  const notification = event.notification;
+  const data = (notification && notification.data) || {};
+  const action = event.action;
+
+  // Background settlement confirmation: verify + mark confirmed, no window.
+  if (action === "confirm_settlement" && data.settlementId && data.token) {
+    event.notification.close();
+    event.waitUntil(
+      fetch("/api/settlements/quick-confirm", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ settlementId: data.settlementId, token: data.token }),
+        keepalive: true,
+      }).catch(() => undefined),
+    );
+    return;
+  }
+
   event.notification.close();
 
-  const target = new URL(
-    (event.notification.data && event.notification.data.url) || FALLBACK_URL,
-    self.location.origin,
-  ).href;
+  const target = new URL(data.url || FALLBACK_URL, self.location.origin).href;
 
   event.waitUntil(
     (async () => {
       const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
 
-      // Focus an open MIZAN window and send it to the right page.
       for (const client of windows) {
         if (new URL(client.url).origin !== self.location.origin) continue;
         if ("navigate" in client) {

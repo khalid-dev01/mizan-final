@@ -5,6 +5,8 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
 import { Avatar, Badge, Field, Modal, Segmented } from "@/components/ui/primitives";
 import { useMizan } from "@/lib/store";
+import { isCloudConfigured } from "@/lib/supabase/config";
+import { supabase } from "@/lib/supabase/client";
 import {
   CURRENCIES,
   type CurrencyCode,
@@ -430,6 +432,56 @@ export function GroupSettingsDialog({
   const [deleteError, setDeleteError] = useState("");
   const [deleting, setDeleting] = useState(false);
 
+  // Scheduled alerts (admin-only countdown push notifications).
+  interface GroupAlert {
+    id: string;
+    title: string;
+    target_date: string;
+    notify_days_before: number;
+    recurrence: "once" | "weekly" | "monthly";
+    is_active: boolean;
+  }
+  const [alerts, setAlerts] = useState<GroupAlert[]>([]);
+  const [alertsLoading, setAlertsLoading] = useState(false);
+  const [alertTitle, setAlertTitle] = useState("");
+  const [alertDate, setAlertDate] = useState("");
+  const [alertDays, setAlertDays] = useState(3);
+  const [alertRecurrence, setAlertRecurrence] = useState<"once" | "weekly" | "monthly">("once");
+  const [alertSaving, setAlertSaving] = useState(false);
+
+  const getToken = async (): Promise<string | null> => {
+    if (!isCloudConfigured) return null;
+    try {
+      const { data } = await supabase().auth.getSession();
+      return data.session?.access_token ?? null;
+    } catch {
+      return null;
+    }
+  };
+
+  const fetchAlerts = async () => {
+    if (!isCloudConfigured) return;
+    setAlertsLoading(true);
+    try {
+      const token = await getToken();
+      if (!token) return;
+      const res = await fetch(`/api/group-alerts?groupId=${encodeURIComponent(group.id)}`, {
+        headers: { authorization: `Bearer ${token}` },
+      });
+      if (!res.ok) return;
+      const json = await res.json();
+      setAlerts(Array.isArray(json.alerts) ? json.alerts : []);
+    } finally {
+      setAlertsLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!open) return;
+    if (isAdmin) void fetchAlerts();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, group.id, isAdmin]);
+
   useEffect(() => {
     if (!open) return;
     setName(group.name);
@@ -625,6 +677,164 @@ export function GroupSettingsDialog({
               })}
             </ul>
             <p className="mt-2 text-[9.5px] leading-relaxed text-faint">{t("group.lastAdminNote")}</p>
+          </div>
+
+          {/* Scheduled alerts */}
+          <div className="border-t border-line/10 pt-4">
+            <div className="flex items-center gap-2">
+              <ShieldCheck size={13} className="text-brand" />
+              <h3 className="font-display text-[12.5px] font-semibold text-ink">
+                {locale === "ar" ? "التنبيهات المجدولة" : "Scheduled Alerts"}
+              </h3>
+            </div>
+            <p className="mt-1 text-[10px] leading-relaxed text-faint">
+              {locale === "ar"
+                ? "إرسال تذكيرات عد تنازلي للأعضاء (إشعارات فقط، بدون مهام)."
+                : "Send countdown reminders to members (notifications only, no tasks)."}
+            </p>
+
+            {isCloudConfigured ? (
+              <>
+                <form
+                  className="mt-3 space-y-2.5"
+                  onSubmit={async (event) => {
+                    event.preventDefault();
+                    if (!alertTitle.trim() || !alertDate) return;
+                    setAlertSaving(true);
+                    try {
+                      const token = await getToken();
+                      if (!token) return;
+                      const res = await fetch("/api/group-alerts", {
+                        method: "POST",
+                        headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
+                        body: JSON.stringify({
+                          groupId: group.id,
+                          title: alertTitle.trim(),
+                          target_date: alertDate,
+                          notify_days_before: alertDays,
+                          recurrence: alertRecurrence,
+                        }),
+                      });
+                      if (res.ok) {
+                        setAlertTitle("");
+                        setAlertDate("");
+                        setAlertDays(3);
+                        setAlertRecurrence("once");
+                        await fetchAlerts();
+                      }
+                    } finally {
+                      setAlertSaving(false);
+                    }
+                  }}
+                >
+                  <Field label={locale === "ar" ? "العنوان" : "Title"}>
+                    <input
+                      className="field"
+                      value={alertTitle}
+                      onChange={(e) => setAlertTitle(e.target.value)}
+                      placeholder={locale === "ar" ? "مثال: دفع الإيجار" : "e.g. Rent due"}
+                    />
+                  </Field>
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <Field label={locale === "ar" ? "تاريخ الاستحقاق" : "Target date"}>
+                      <input
+                        type="date"
+                        className="field"
+                        value={alertDate}
+                        onChange={(e) => setAlertDate(e.target.value)}
+                      />
+                    </Field>
+                    <Field label={locale === "ar" ? "بدء العد قبل (أيام)" : "Start countdown (days before)"}>
+                      <input
+                        type="number"
+                        min={0}
+                        max={10}
+                        className="field"
+                        value={alertDays}
+                        onChange={(e) => setAlertDays(Math.min(10, Math.max(0, Number(e.target.value) || 0)))}
+                      />
+                    </Field>
+                  </div>
+                  <Field label={locale === "ar" ? "التكرار" : "Recurrence"}>
+                    <select
+                      className="field"
+                      value={alertRecurrence}
+                      onChange={(e) => setAlertRecurrence(e.target.value as "once" | "weekly" | "monthly")}
+                    >
+                      <option value="once">{locale === "ar" ? "مرة واحدة" : "Once"}</option>
+                      <option value="weekly">{locale === "ar" ? "أسبوعي" : "Weekly"}</option>
+                      <option value="monthly">{locale === "ar" ? "شهري" : "Monthly"}</option>
+                    </select>
+                  </Field>
+                  <button type="submit" disabled={alertSaving} className="btn-primary w-full py-2 text-[11px]">
+                    {alertSaving ? (locale === "ar" ? "جارٍ الحفظ…" : "Saving…") : (locale === "ar" ? "إضافة تنبيه" : "Add alert")}
+                  </button>
+                </form>
+
+                <div className="mt-3 space-y-2">
+                  {alertsLoading && (
+                    <p className="text-[10px] text-faint">{locale === "ar" ? "جارٍ التحميل…" : "Loading…"}</p>
+                  )}
+                  {!alertsLoading && alerts.length === 0 && (
+                    <p className="text-[10px] text-faint">
+                      {locale === "ar" ? "لا توجد تنبيهات مجدولة." : "No scheduled alerts yet."}
+                    </p>
+                  )}
+                  {alerts.map((a) => (
+                    <div
+                      key={a.id}
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-line/10 bg-sunken/40 px-3 py-2.5"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-[11.5px] font-medium text-ink">{a.title}</p>
+                        <p className="text-[9.5px] text-faint">
+                          {a.target_date} · {locale === "ar" ? "قبل" : "before"} {a.notify_days_before} {locale === "ar" ? "أيام" : "days"} · {a.recurrence}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const token = await getToken();
+                            if (!token) return;
+                            await fetch("/api/group-alerts", {
+                              method: "PATCH",
+                              headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
+                              body: JSON.stringify({ id: a.id, is_active: !a.is_active }),
+                            });
+                            await fetchAlerts();
+                          }}
+                          className="btn-ghost px-2 py-1 text-[9.5px]"
+                        >
+                          {a.is_active
+                            ? (locale === "ar" ? "إيقاف" : "Pause")
+                            : (locale === "ar" ? "تفعيل" : "Activate")}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const token = await getToken();
+                            if (!token) return;
+                            await fetch(`/api/group-alerts?id=${encodeURIComponent(a.id)}`, {
+                              method: "DELETE",
+                              headers: { authorization: `Bearer ${token}` },
+                            });
+                            await fetchAlerts();
+                          }}
+                          className="btn-quiet px-2 py-1 text-[9.5px] text-rose/80 hover:text-rose"
+                        >
+                          <Trash2 size={10} /> {locale === "ar" ? "حذف" : "Delete"}
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </>
+            ) : (
+              <p className="mt-2 text-[10px] text-faint">
+                {locale === "ar" ? "يتطلب اتصال Supabase." : "Requires a connected Supabase project."}
+              </p>
+            )}
           </div>
 
           {/* Danger zone */}

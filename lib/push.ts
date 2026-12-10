@@ -25,6 +25,7 @@ export interface PushTrigger {
   amount?: number;
   currency?: string;
   targetUserId?: string;
+  settlementId?: string;
 }
 
 export function pushSupported(): boolean {

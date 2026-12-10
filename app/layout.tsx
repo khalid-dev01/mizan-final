@@ -68,7 +68,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
         />
         <script dangerouslySetInnerHTML={{ __html: themeBootstrap }} />
       </head>
-      <body className="relative antialiased">
+      <body className="relative antialiased" suppressHydrationWarning>
         <Providers>{children}</Providers>
       </body>
     </html>

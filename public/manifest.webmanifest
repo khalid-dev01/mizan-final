@@ -3,7 +3,7 @@
   "short_name": "MIZAN",
   "description": "Personal and shared co-living finance OS: private wallet, household ledgers, receipts and two-step settlements.",
   "id": "/",
-  "start_url": "/hub",
+  "start_url": "/",
   "scope": "/",
   "display": "standalone",
   "display_override": ["standalone", "minimal-ui"],

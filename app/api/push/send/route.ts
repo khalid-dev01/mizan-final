@@ -30,9 +30,11 @@ interface TriggerBody {
   amount?: number;
   currency?: string;
   targetUserId?: string;
+  settlementId?: string;
 }
 
 interface PushRow {
+  user_id: string;
   endpoint: string;
   p256dh: string;
   auth: string;
@@ -101,6 +103,11 @@ export async function POST(request: Request) {
         ? body.targetUserId.trim()
         : null;
 
+    const settlementId =
+      typeof body.settlementId === "string" && body.settlementId.trim()
+        ? body.settlementId.trim()
+        : null;
+
     const recipientIds = (memberRows ?? [])
       .filter((row: { user_id: string; status: string }) => row.status === "active")
       .map((row: { user_id: string }) => row.user_id)
@@ -110,7 +117,7 @@ export async function POST(request: Request) {
 
     const { data: subscriptions, error: subError } = await admin
       .from("push_subscriptions")
-      .select("endpoint,p256dh,auth,locale")
+      .select("user_id,endpoint,p256dh,auth,locale")
       .in("user_id", recipientIds);
     if (subError) throw subError;
 
@@ -147,6 +154,21 @@ export async function POST(request: Request) {
       rows.map(async (row) => {
         const locale = row.locale === "ar" ? "ar" : "en";
         const vars = { space, actor, title: billTitle, amount, currency };
+
+        // For settlement requests, attach a confirm action + signed token so the
+        // recipient can confirm from the notification without opening the app.
+        let actions: { action: string; title: string }[] = [];
+        let data: Record<string, unknown> = { url: `/groups/${groupId}` };
+        if (kind === "settlement.requested" && settlementId) {
+          const cryptoMod = await import("node:crypto");
+          const token = cryptoMod
+            .createHmac("sha256", serviceKey)
+            .update(`${settlementId}:${row.user_id}`)
+            .digest("hex");
+          actions = [{ action: "confirm_settlement", title: "تأكيد الاستلام / Confirm" }];
+          data = { url: `/groups/${groupId}`, settlementId, token };
+        }
+
         const payload = {
           title: translate(titleKey, locale, vars),
           body: translate(bodyKey, locale, vars),
@@ -156,6 +178,8 @@ export async function POST(request: Request) {
           tag: `${kind}:${groupId}`,
           locale,
           dir: locale === "ar" ? "rtl" : "ltr",
+          actions,
+          data,
         };
 
         try {
