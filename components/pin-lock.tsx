@@ -1,7 +1,8 @@
 "use client";
 
 import { motion } from "framer-motion";
-import { Delete, Fingerprint, KeyRound, Lock, ShieldCheck } from "lucide-react";
+import { Delete, Fingerprint, KeyRound, Loader2, Lock, ShieldCheck } from "lucide-react";
+import { BrandLockup } from "@/components/brand/logo";
 import { useEffect, useState, type ReactNode } from "react";
 import { Modal } from "@/components/ui/primitives";
 import { useMizan } from "@/lib/store";
@@ -84,11 +85,18 @@ function Keypad({
 }
 
 export function PinGate({ children }: { children: ReactNode }) {
-  const { state, pinUnlocked, unlockPin, t } = useMizan();
+  const { state, pinUnlocked, unlockPin, unlockWithBiometric, biometric, signOut, t } = useMizan();
   const [value, setValue] = useState("");
   const [error, setError] = useState(false);
+  const [bioError, setBioError] = useState(false);
 
   const locked = state.profile.pinEnabled && !pinUnlocked;
+
+  const tryBiometric = async () => {
+    setBioError(false);
+    const ok = await unlockWithBiometric();
+    if (!ok) setBioError(true);
+  };
 
   useEffect(() => {
     if (!locked) setValue("");
@@ -122,34 +130,94 @@ export function PinGate({ children }: { children: ReactNode }) {
   if (!locked) return <>{children}</>;
 
   return (
-    <div className="flex min-h-[72dvh] items-center justify-center py-8">
+    <>
+      {children}
       <motion.div
-        initial={{ opacity: 0, y: 16, scale: 0.98 }}
-        animate={{ opacity: 1, y: 0, scale: 1 }}
-        transition={{ type: "spring", stiffness: 260, damping: 26 }}
-        className="card w-full max-w-sm p-6 text-center"
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1 }}
+        transition={{ duration: 0.28 }}
+        className="fixed inset-0 z-[140] overflow-y-auto bg-canvas"
+        role="dialog"
+        aria-modal="true"
+        aria-label={t("pin.appTitle")}
       >
-        <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl border border-brand/25 bg-brand/[0.08] text-brand">
-          <Lock size={22} />
-        </div>
-        <h2 className="mt-4 font-display text-lg font-semibold tracking-tight text-ink">{t("pin.title")}</h2>
-        <p className="mx-auto mt-1.5 max-w-[260px] text-[11px] leading-relaxed text-muted">{t("pin.sub")}</p>
-
-        <div className="my-6">
-          <PinDots value={value} error={error} />
-          {error && <p className="mt-3 text-[11px] font-medium text-rose">{t("pin.wrong")}</p>}
-        </div>
-
-        <Keypad
-          onDigit={(digit) => setValue((prev) => (prev.length < 4 ? prev + digit : prev))}
-          onDelete={() => setValue((prev) => prev.slice(0, -1))}
+        {/* ambient lighting */}
+        <div
+          aria-hidden
+          className="pointer-events-none absolute inset-0 opacity-90"
+          style={{
+            background:
+              "radial-gradient(60% 45% at 50% -5%, rgb(var(--brand) / 0.16), transparent 70%), radial-gradient(45% 35% at 85% 105%, rgba(214, 178, 120, 0.09), transparent 70%)",
+          }}
         />
 
-        <p className="mt-5 flex items-center justify-center gap-1.5 text-[10px] text-faint">
-          <ShieldCheck size={11} /> {t("personal.pinSub")}
-        </p>
+        <div className="relative mx-auto flex min-h-dvh w-full max-w-sm flex-col justify-center gap-6 px-5 py-10">
+          <div className="flex flex-col items-center gap-3 text-center">
+            <BrandLockup showTagline />
+          </div>
+
+          <motion.div
+            initial={{ opacity: 0, y: 18, scale: 0.98 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            transition={{ type: "spring", stiffness: 260, damping: 26 }}
+            className="card p-6 text-center"
+          >
+            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl border border-brand/25 bg-brand/[0.08] text-brand">
+              <Lock size={22} />
+            </div>
+            <h2 className="mt-4 font-display text-lg font-semibold tracking-tight text-ink">
+              {t("pin.appTitle")}
+            </h2>
+            <p className="mx-auto mt-1.5 max-w-[270px] text-[11px] leading-relaxed text-muted">
+              {t("pin.appSub")}
+            </p>
+
+            {biometric.enabled && (
+              <div className="mt-5 space-y-2">
+                <motion.button
+                  type="button"
+                  whileTap={{ scale: 0.97 }}
+                  onClick={tryBiometric}
+                  disabled={biometric.busy}
+                  className="btn-primary w-full py-2.5 text-[12px] disabled:opacity-60"
+                >
+                  {biometric.busy ? <Loader2 size={15} className="animate-spin" /> : <Fingerprint size={15} />}
+                  {biometric.busy ? t("pin.biometricPending") : t("pin.useBiometric")}
+                </motion.button>
+                {bioError && <p className="text-[10.5px] font-medium text-rose">{t("pin.biometricFailed")}</p>}
+                <div className="flex items-center gap-2 pt-1 text-[9px] uppercase tracking-[0.18em] text-faint">
+                  <span className="h-px flex-1 bg-line/10" />
+                  {t("pin.orPin")}
+                  <span className="h-px flex-1 bg-line/10" />
+                </div>
+              </div>
+            )}
+
+            <div className="my-6">
+              <PinDots value={value} error={error} />
+              {error && <p className="mt-3 text-[11px] font-medium text-rose">{t("pin.wrong")}</p>}
+            </div>
+
+            <Keypad
+              onDigit={(digit) => setValue((prev) => (prev.length < 4 ? prev + digit : prev))}
+              onDelete={() => setValue((prev) => prev.slice(0, -1))}
+            />
+
+            <p className="mt-5 flex items-center justify-center gap-1.5 text-[10px] text-faint">
+              <ShieldCheck size={11} /> {t("pin.deviceNote")}
+            </p>
+          </motion.div>
+
+          <button
+            type="button"
+            onClick={() => void signOut()}
+            className="mx-auto text-[10.5px] font-medium text-faint underline-offset-4 transition hover:text-rose hover:underline"
+          >
+            {t("pin.signOut")}
+          </button>
+        </div>
       </motion.div>
-    </div>
+    </>
   );
 }
 

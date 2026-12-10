@@ -15,7 +15,7 @@ import {
 import { motion } from "framer-motion";
 import { useMemo, useState } from "react";
 import { ExportMenu } from "@/components/export-menu";
-import { PinBadge, PinGate, PinSetupModal } from "@/components/pin-lock";
+import { PinBadge, PinSetupModal } from "@/components/pin-lock";
 import { BarsChart, DonutChart, Sparkline } from "@/components/ui/charts";
 import { AnimatedMoney, FadeIn } from "@/components/ui/motion";
 import {
@@ -206,8 +206,7 @@ export default function PersonalPage() {
   }, [state.personal]);
 
   return (
-    <PinGate>
-      <div className="space-y-5">
+    <div className="space-y-5">
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div>
             <div className="flex items-center gap-2">
@@ -679,10 +678,8 @@ export default function PersonalPage() {
             </FadeIn>
           </div>
         </div>
+        <PinSetupModal open={pinOpen} onClose={() => setPinOpen(false)} />
       </div>
-
-      <PinSetupModal open={pinOpen} onClose={() => setPinOpen(false)} />
-    </PinGate>
   );
 }
 

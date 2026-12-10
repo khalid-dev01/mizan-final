@@ -2,8 +2,29 @@
 
 import { AnimatePresence, motion } from "framer-motion";
 import { Check, Info, TriangleAlert, X } from "lucide-react";
-import type { ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
+import { reconcilePushOwner, registerServiceWorker } from "@/lib/push";
 import { MizanProvider, useMizan } from "@/lib/store";
+
+/**
+ * Registers /sw.js on client load so push notifications can reach an installed
+ * MIZAN even when no tab is open. Failures stay silent (see lib/push.ts).
+ * It also drops a device subscription that belongs to a previous account.
+ */
+function ServiceWorkerRegistrar() {
+  const { state, hydrated } = useMizan();
+
+  useEffect(() => {
+    void registerServiceWorker();
+  }, []);
+
+  useEffect(() => {
+    if (!hydrated || !state.session.signedIn) return;
+    void reconcilePushOwner(state.profile.id);
+  }, [hydrated, state.session.signedIn, state.profile.id]);
+
+  return null;
+}
 
 function Toaster() {
   const { toasts } = useMizan();
@@ -52,6 +73,7 @@ export function Providers({ children }: { children: ReactNode }) {
     <MizanProvider>
       {children}
       <Toaster />
+      <ServiceWorkerRegistrar />
     </MizanProvider>
   );
 }

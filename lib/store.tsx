@@ -10,8 +10,10 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import type { BiometricRecord } from "./biometrics";
 import { fetchLiveRates, convert, SEED_RATES } from "./currency";
-import { computeBalances, round2, splitEqually } from "./finance";
+import { computeBalances, openBalanceFor, round2, splitEqually } from "./finance";
+import { detachPushDevice, sendGroupPush } from "./push";
 import { translate, type TKey } from "./i18n";
 import { createSeedData, DIRECTORY, ME, type MizanData } from "./seed";
 import { isCloudConfigured } from "./supabase/config";
@@ -151,6 +153,20 @@ export interface MizanContextValue {
   setPin: (pin: string | null) => void;
   unlockPin: (pin: string) => boolean;
   lockWallet: () => void;
+  /** WebAuthn biometric unlock for this browser (PIN stays the fallback). */
+  biometric: { supported: boolean; enabled: boolean; label: string | null; busy: boolean };
+  registerBiometric: () => Promise<{ ok: boolean; error?: string }>;
+  removeBiometric: () => void;
+  unlockWithBiometric: () => Promise<boolean>;
+  /**
+   * Permanently deletes the account. Blocked while any shared balance is not
+   * zero, as a debtor or a creditor, or while a settlement is still pending.
+   */
+  deleteAccount: () => Promise<{
+    ok: boolean;
+    reason?: "balance" | "pending" | "debts" | "unauthorized" | "config" | "error";
+    message?: string;
+  }>;
   addPersonalTxn: (input: NewPersonalInput) => void;
   addExpense: (input: NewExpenseInput) => ActionResult;
   updateExpense: (id: string, input: NewExpenseInput) => ActionResult;
@@ -160,6 +176,7 @@ export interface MizanContextValue {
   setMemberStatus: (groupId: string, userId: string, status: "active" | "paused") => ActionResult;
   removeMember: (groupId: string, userId: string) => ActionResult;
   setReceiptPolicy: (groupId: string, policy: ReceiptPolicy) => ActionResult;
+  setPublicBalances: (groupId: string, enabled: boolean) => ActionResult;
   requestSettlement: (input: { groupId: string; from: string; to: string; amount: number; note: string }) => ActionResult;
   confirmSettlement: (id: string) => void;
   declineSettlement: (id: string) => void;
@@ -202,6 +219,9 @@ export function MizanProvider({ children }: { children: ReactNode }) {
   const [quickAdd, setQuickAdd] = useState<QuickAddPreset | null>(null);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [pinUnlocked, setPinUnlocked] = useState(false);
+  const [biometricRecord, setBiometricRecord] = useState<BiometricRecord | null>(null);
+  const [biometricSupported, setBiometricSupported] = useState(false);
+  const [biometricBusy, setBiometricBusy] = useState(false);
   const [directory, setDirectory] = useState<DirectoryUser[]>(DIRECTORY);
   const [authBusy, setAuthBusy] = useState(false);
   const fxAttempted = useRef(false);
@@ -237,6 +257,11 @@ export function MizanProvider({ children }: { children: ReactNode }) {
               profile: { ...prev.profile, ...parsed.profile },
               session: { ...prev.session, ...(parsed.session ?? {}) },
               preferences: { ...prev.preferences, ...(parsed.preferences ?? {}) },
+              // States saved before Stage 2 have no visibility flag: default OFF.
+              groups: (parsed.groups ?? prev.groups).map((group) => ({
+                ...group,
+                publicBalances: Boolean(group.publicBalances),
+              })),
             }));
           }
         }
@@ -498,8 +523,14 @@ export function MizanProvider({ children }: { children: ReactNode }) {
       setAuthBusy(true);
       try {
         const api = await cloudApi();
+        // Another account is replacing this session: drop its device alerts first.
+        const previousEmail = state.session.email;
+        if (previousEmail && previousEmail.toLowerCase() !== email.trim().toLowerCase()) {
+          await detachPushDevice();
+        }
         await api.signInCloud(email.trim(), password);
         const onboarded = await refreshFromCloud(true);
+        setPinUnlocked(false);
         return { ok: true, onboarded };
       } catch (error) {
         return { ok: false, error: describeError(error) };
@@ -507,7 +538,7 @@ export function MizanProvider({ children }: { children: ReactNode }) {
         setAuthBusy(false);
       }
     },
-    [cloudMode, refreshFromCloud],
+    [cloudMode, refreshFromCloud, state.session.email],
   );
 
   const signUp = useCallback<MizanContextValue["signUp"]>(
@@ -526,6 +557,7 @@ export function MizanProvider({ children }: { children: ReactNode }) {
         const needsConfirmation = await api.signUpCloud(input);
         if (needsConfirmation) return { ok: true, needsConfirmation: true };
         await refreshFromCloud(true);
+        setPinUnlocked(false);
         return { ok: true };
       } catch (error) {
         return { ok: false, error: describeError(error) };
@@ -537,6 +569,13 @@ export function MizanProvider({ children }: { children: ReactNode }) {
   );
 
   const signOut = useCallback(async () => {
+    // Stop this device from receiving the old account's alerts, while the token
+    // that owns the push_subscriptions row is still valid.
+    await Promise.race([
+      detachPushDevice(),
+      new Promise<void>((resolve) => setTimeout(resolve, 4000)),
+    ]);
+
     if (cloudMode) {
       try {
         const api = await cloudApi();
@@ -660,8 +699,14 @@ export function MizanProvider({ children }: { children: ReactNode }) {
       ...prev,
       profile: { ...prev.profile, pin, pinEnabled: Boolean(pin) },
     }));
-    if (pin) setPinUnlocked(true);
-  }, []);
+    if (pin) {
+      setPinUnlocked(true);
+      return;
+    }
+    // Without the PIN fallback, biometric-only unlocking makes no sense.
+    void import("./biometrics").then((module) => module.clearBiometric(state.profile.id));
+    setBiometricRecord(null);
+  }, [state.profile.id]);
 
   const unlockPin = useCallback(
     (pin: string) => {
@@ -671,6 +716,56 @@ export function MizanProvider({ children }: { children: ReactNode }) {
     },
     [state.profile.pin],
   );
+
+  /* ------------------------------ biometric unlock ----------------------------- */
+  useEffect(() => {
+    let cancelled = false;
+    void import("./biometrics").then(async (module) => {
+      const supported = await module.isBiometricSupported();
+      if (cancelled) return;
+      setBiometricSupported(supported);
+      if (!supported) return;
+      setBiometricRecord(module.getBiometric(state.profile.id));
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [state.profile.id]);
+
+  const registerBiometric = useCallback(async () => {
+    setBiometricBusy(true);
+    try {
+      const module = await import("./biometrics");
+      const record = await module.registerBiometric(
+        state.profile.id,
+        state.profile.email || state.profile.username || "MIZAN",
+      );
+      setBiometricRecord(record);
+      return { ok: true };
+    } catch (error) {
+      return { ok: false, error: describeError(error) };
+    } finally {
+      setBiometricBusy(false);
+    }
+  }, [state.profile.email, state.profile.id, state.profile.username]);
+
+  const removeBiometric = useCallback(() => {
+    void import("./biometrics").then((module) => module.clearBiometric(state.profile.id));
+    setBiometricRecord(null);
+  }, [state.profile.id]);
+
+  const unlockWithBiometric = useCallback(async () => {
+    if (!biometricRecord) return false;
+    setBiometricBusy(true);
+    try {
+      const module = await import("./biometrics");
+      const ok = await module.verifyBiometric(biometricRecord);
+      if (ok) setPinUnlocked(true);
+      return ok;
+    } finally {
+      setBiometricBusy(false);
+    }
+  }, [biometricRecord]);
 
   const lockWallet = useCallback(() => setPinUnlocked(false), []);
 
@@ -807,6 +902,14 @@ export function MizanProvider({ children }: { children: ReactNode }) {
           deductPersonal: expense.deductPersonal,
         });
         await api.saveMirror(mirror, state.profile.baseCurrency, id);
+        // External Web Push to the other members' devices (best effort).
+        void sendGroupPush(await api.currentAccessToken(), {
+          groupId: group.id,
+          kind: "expense.created",
+          title: expense.title,
+          amount: expense.amount,
+          currency: expense.currency,
+        });
       });
 
       return { ok: true, id };
@@ -984,6 +1087,7 @@ export function MizanProvider({ children }: { children: ReactNode }) {
         emoji: input.emoji || "🏠",
         currency: input.currency,
         receiptPolicy: input.receiptPolicy,
+        publicBalances: false,
         inviteCode: `MZN-${Math.random().toString(36).slice(2, 6).toUpperCase()}`,
         members: [me],
         createdAt: new Date().toISOString(),
@@ -1279,6 +1383,37 @@ export function MizanProvider({ children }: { children: ReactNode }) {
     [cloudMode, makeAudit, refreshFromCloud, state.groups, state.profile.id, state.profile.name, toast],
   );
 
+  const setPublicBalances = useCallback<MizanContextValue["setPublicBalances"]>(
+    (groupId, enabled) => {
+      const group = state.groups.find((g) => g.id === groupId);
+      if (!group) return { ok: false, reason: "not-found" };
+      const me = group.members.find((m) => m.userId === state.profile.id);
+      if (me?.role !== "admin") return { ok: false, reason: "admin" };
+      setState((prev) => ({
+        ...prev,
+        groups: prev.groups.map((g) => (g.id === groupId ? { ...g, publicBalances: enabled } : g)),
+        audit: [
+          makeAudit({
+            groupId,
+            entity: "settings",
+            entityId: groupId,
+            action: "settings.updated",
+            actorId: prev.profile.id,
+            actorName: prev.profile.name,
+            summary: `Public member balances ${enabled ? "shown to everyone" : "hidden from members"}`,
+            before: { publicBalances: group.publicBalances },
+            after: { publicBalances: enabled },
+          }),
+          ...prev.audit,
+        ],
+      }));
+      syncCloud((api) => api.setPublicBalancesRow(groupId, enabled));
+
+      return { ok: true };
+    },
+    [cloudMode, makeAudit, refreshFromCloud, state.groups, state.profile.id, state.profile.name, toast],
+  );
+
   /* -------------------------------- settlements ------------------------------- */
   const requestSettlement = useCallback<MizanContextValue["requestSettlement"]>(
     (input) => {
@@ -1328,7 +1463,16 @@ export function MizanProvider({ children }: { children: ReactNode }) {
           ...prev.notifications,
         ],
       }));
-      syncCloud((api) => api.insertSettlement(settlement));
+      syncCloud(async (api) => {
+        await api.insertSettlement(settlement);
+        void sendGroupPush(await api.currentAccessToken(), {
+          groupId: settlement.groupId,
+          kind: "settlement.requested",
+          amount: settlement.amount,
+          currency: settlement.currency,
+          targetUserId: settlement.to,
+        });
+      });
 
       return { ok: true, id: settlement.id };
     },
@@ -1396,6 +1540,13 @@ export function MizanProvider({ children }: { children: ReactNode }) {
         if (reimbursement) {
           await api.insertPersonalTxn(reimbursement, state.profile.baseCurrency);
         }
+        void sendGroupPush(await api.currentAccessToken(), {
+          groupId: settlement.groupId,
+          kind: "settlement.confirmed",
+          amount: settlement.amount,
+          currency: settlement.currency,
+          targetUserId: settlement.from,
+        });
       });
     },
     [
@@ -1480,6 +1631,98 @@ export function MizanProvider({ children }: { children: ReactNode }) {
     setPinUnlocked(false);
   }, [cloudMode, signOut]);
 
+  /* ------------------------------ delete account ----------------------------- */
+  const deleteAccount = useCallback<MizanContextValue["deleteAccount"]>(async () => {
+    if (!cloudMode) {
+      const uid = state.profile.id;
+      const mineGroups = state.groups.filter((group) =>
+        group.members.some((member) => member.userId === uid),
+      );
+      if (
+        state.settlements.some(
+          (row) => row.status === "pending" && (row.from === uid || row.to === uid),
+        )
+      ) {
+        return { ok: false, reason: "pending" };
+      }
+      for (const group of mineGroups) {
+        const check = openBalanceFor(
+          uid,
+          state.expenses.filter((row) => row.groupId === group.id),
+          state.settlements.filter((row) => row.groupId === group.id),
+        );
+        if (check.open) return { ok: false, reason: "balance" };
+      }
+      try {
+        window.localStorage.removeItem(STORAGE_KEY);
+        window.localStorage.removeItem(PREFS_KEY);
+        const module = await import("./biometrics");
+        module.clearAllBiometrics();
+      } catch {
+        /* storage may be unavailable — the reset below still runs */
+      }
+      const fresh = createSeedData();
+      setPinUnlocked(false);
+      setBiometricRecord(null);
+      setQuickAdd(null);
+      setState((prev) => ({
+        ...fresh,
+        session: { signedIn: false, email: null, mode: "demo" },
+        preferences: prev.preferences,
+        fx: prev.fx,
+      }));
+      return { ok: true };
+    }
+
+    try {
+      const api = await cloudApi();
+      const token = await api.currentAccessToken();
+      if (!token) return { ok: false, reason: "unauthorized" };
+      const response = await fetch("/api/account/delete", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ confirm: "DELETE" }),
+      });
+      const payload = (await response.json().catch(() => ({}))) as {
+        reason?: string;
+        error?: string;
+      };
+      if (!response.ok) {
+        const reason =
+          payload.reason === "balance" ||
+          payload.reason === "pending" ||
+          payload.reason === "debts" ||
+          payload.reason === "unauthorized" ||
+          payload.reason === "config"
+            ? payload.reason
+            : "error";
+        return { ok: false, reason, message: payload.error };
+      }
+      const module = await import("./biometrics");
+      module.clearBiometric(state.profile.id);
+      try {
+        window.localStorage.removeItem(PREFS_KEY);
+      } catch {
+        /* ignore */
+      }
+      setBiometricRecord(null);
+      await signOut();
+      return { ok: true };
+    } catch (error) {
+      return { ok: false, reason: "error", message: describeError(error) };
+    }
+  }, [
+    cloudMode,
+    signOut,
+    state.profile.id,
+    state.groups,
+    state.expenses,
+    state.settlements,
+  ]);
+
   const unreadCount = useMemo(
     () => state.notifications.filter((n) => !n.read).length,
     [state.notifications],
@@ -1510,6 +1753,16 @@ export function MizanProvider({ children }: { children: ReactNode }) {
     setPin,
     unlockPin,
     lockWallet,
+    biometric: {
+      supported: biometricSupported,
+      enabled: Boolean(biometricRecord),
+      label: biometricRecord?.label ?? null,
+      busy: biometricBusy,
+    },
+    registerBiometric,
+    removeBiometric,
+    unlockWithBiometric,
+    deleteAccount,
     addPersonalTxn,
     addExpense,
     updateExpense,
@@ -1519,6 +1772,7 @@ export function MizanProvider({ children }: { children: ReactNode }) {
     setMemberStatus,
     removeMember,
     setReceiptPolicy,
+    setPublicBalances,
     requestSettlement,
     confirmSettlement,
     declineSettlement,

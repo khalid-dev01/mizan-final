@@ -73,6 +73,7 @@ interface GroupRow {
   emoji: string;
   currency: CurrencyCode;
   receipt_policy: ReceiptPolicy;
+  public_balances?: boolean | null;
   invite_code: string;
   created_at: string;
   group_members: MemberRow[];
@@ -208,6 +209,12 @@ export async function signUpCloud(input: SignUpInput): Promise<boolean> {
   return Boolean(data.user && !data.session);
 }
 
+/** Access token for server routes that must verify the caller (account deletion). */
+export async function currentAccessToken(): Promise<string | null> {
+  const { data } = await supabase().auth.getSession();
+  return data.session?.access_token ?? null;
+}
+
 export async function signOutCloud(): Promise<void> {
   await supabase().auth.signOut();
 }
@@ -256,7 +263,7 @@ export async function fetchWorkspace(
       client
         .from("groups")
         .select(
-          "id,name,description,emoji,currency,receipt_policy,invite_code,created_at," +
+          "id,name,description,emoji,currency,receipt_policy,public_balances,invite_code,created_at," +
             "group_members(user_id,role,status,joined_at,profiles(username,display_name,avatar_url,avatar_tone))",
         )
         .order("created_at", { ascending: true }),
@@ -292,6 +299,7 @@ export async function fetchWorkspace(
     emoji: row.emoji,
     currency: row.currency,
     receiptPolicy: row.receipt_policy,
+    publicBalances: Boolean(row.public_balances),
     inviteCode: row.invite_code,
     createdAt: row.created_at,
     members: (row.group_members ?? []).map<GroupMember>((member) => ({
@@ -643,6 +651,14 @@ export async function setReceiptPolicyRow(groupId: string, policy: ReceiptPolicy
   if (error) fail(error, "Could not change the receipt policy");
 }
 
+export async function setPublicBalancesRow(groupId: string, enabled: boolean): Promise<void> {
+  const { error } = await supabase()
+    .from("groups")
+    .update({ public_balances: enabled })
+    .eq("id", groupId);
+  if (error) fail(error, "Could not change who sees the ledger");
+}
+
 export async function insertSettlement(settlement: Settlement): Promise<void> {
   const { error } = await supabase().from("settlements").insert({
     id: settlement.id,
@@ -684,6 +700,41 @@ export async function markNotificationReadRow(id: string): Promise<void> {
     .update({ read_at: new Date().toISOString() })
     .eq("id", id);
   if (error) fail(error, "Could not mark the notification read");
+}
+
+/* --------------------------------- web push -------------------------------- */
+
+export interface PushSubscriptionInput {
+  endpoint: string;
+  p256dh: string;
+  auth: string;
+  locale: "en" | "ar";
+  userAgent: string;
+}
+
+/** One row per device. Endpoint is unique, so a re-subscribe updates the row. */
+export async function savePushSubscription(input: PushSubscriptionInput): Promise<void> {
+  const me = await currentUser();
+  if (!me) throw new CloudError("Sign in again to enable phone notifications.");
+  const { error } = await supabase()
+    .from("push_subscriptions")
+    .upsert(
+      {
+        user_id: me.id,
+        endpoint: input.endpoint,
+        p256dh: input.p256dh,
+        auth: input.auth,
+        locale: input.locale,
+        user_agent: input.userAgent,
+      },
+      { onConflict: "endpoint" },
+    );
+  if (error) fail(error, "Could not save this device for notifications");
+}
+
+export async function removePushSubscription(endpoint: string): Promise<void> {
+  const { error } = await supabase().from("push_subscriptions").delete().eq("endpoint", endpoint);
+  if (error) fail(error, "Could not remove this device from notifications");
 }
 
 /* -------------------------------- realtime -------------------------------- */

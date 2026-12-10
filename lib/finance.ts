@@ -85,16 +85,24 @@ export interface Transfer {
   amount: number;
 }
 
+export interface PairLedgerRow {
+  /** Lexicographically-first member of the pair. */
+  low: string;
+  high: string;
+  /** Positive means `low` owes `high`; negative means the reverse. */
+  net: number;
+}
+
 /**
- * Direct pairwise balances: one row per pair of members, built only from bills
- * those two people shared (plus confirmed settlements between them). No debt is
- * ever routed through a third party, so a member only sees people they actually
- * transacted with. Returned rows are positive debts from `from` to `to`.
+ * Signed balance for every pair of members, built only from bills those two
+ * people shared plus confirmed settlements between them. Unlike
+ * `pairwiseBalances`, this keeps every pair, even a settled one, so callers can
+ * audit one member's position exactly as the ledger shows it.
  */
-export function pairwiseBalances(
+export function pairwiseLedger(
   expenses: Pick<Expense, "paidBy" | "shares">[],
   settlements: Pick<Settlement, "from" | "to" | "amount" | "status">[] = [],
-): Transfer[] {
+): PairLedgerRow[] {
   // Keep one signed row per unordered pair; positive means the
   // lexicographically-first member owes the second.
   const pairs = new Map<string, { low: string; high: string; net: number }>();
@@ -122,7 +130,20 @@ export function pairwiseBalances(
     add(settlement.from, settlement.to, -settlement.amount);
   }
 
-  return [...pairs.values()]
+  return [...pairs.values()];
+}
+
+/**
+ * Direct pairwise balances: one row per pair of members, built only from bills
+ * those two people shared (plus confirmed settlements between them). No debt is
+ * ever routed through a third party, so a member only sees people they actually
+ * transacted with. Returned rows are positive debts from `from` to `to`.
+ */
+export function pairwiseBalances(
+  expenses: Pick<Expense, "paidBy" | "shares">[],
+  settlements: Pick<Settlement, "from" | "to" | "amount" | "status">[] = [],
+): Transfer[] {
+  return pairwiseLedger(expenses, settlements)
     .filter((row) => Math.abs(row.net) > 0.004)
     .map((row) =>
       row.net > 0
@@ -130,6 +151,59 @@ export function pairwiseBalances(
         : { from: row.high, to: row.low, amount: round2(-row.net) },
     )
     .sort((a, b) => b.amount - a.amount || a.from.localeCompare(b.from) || a.to.localeCompare(b.to));
+}
+
+export interface OpenBalance {
+  /** True while any pair involving the user is not settled to zero. */
+  open: boolean;
+  /** Aggregate position; positive means others owe the user. */
+  net: number;
+  /** Sum of what other members still owe the user. */
+  owedToUser: number;
+  /** Sum of what the user still owes other members. */
+  owedByUser: number;
+  /** The unsettled pairs, as positive debts from `from` to `to`. */
+  debts: Transfer[];
+}
+
+/**
+ * Strict settlement check for account deletion: the user counts as settled only
+ * when every pairwise balance that involves them is zero. A debtor and a
+ * creditor are both blocked, and one pair can never cancel another.
+ */
+export function openBalanceFor(
+  userId: string,
+  expenses: Pick<Expense, "paidBy" | "shares">[],
+  settlements: Pick<Settlement, "from" | "to" | "amount" | "status">[] = [],
+): OpenBalance {
+  const debts: Transfer[] = [];
+  let owedToUser = 0;
+  let owedByUser = 0;
+
+  for (const row of pairwiseLedger(expenses, settlements)) {
+    if (row.low !== userId && row.high !== userId) continue;
+    if (Math.abs(row.net) <= 0.004) continue;
+
+    const other = row.low === userId ? row.high : row.low;
+    // Rows are signed from `low`'s point of view.
+    const userOwes = row.low === userId ? row.net : -row.net;
+    const amount = round2(Math.abs(row.net));
+    if (userOwes > 0) {
+      owedByUser = round2(owedByUser + amount);
+      debts.push({ from: userId, to: other, amount });
+    } else {
+      owedToUser = round2(owedToUser + amount);
+      debts.push({ from: other, to: userId, amount });
+    }
+  }
+
+  return {
+    open: debts.length > 0,
+    net: round2(owedToUser - owedByUser),
+    owedToUser,
+    owedByUser,
+    debts,
+  };
 }
 
 /**

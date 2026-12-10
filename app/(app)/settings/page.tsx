@@ -3,20 +3,27 @@
 import {
   Check,
   Database,
+  Fingerprint,
   Globe2,
+  Info,
   KeyRound,
   LogOut,
   Monitor,
   Moon,
   RotateCcw,
+  ScanFace,
+  ShieldAlert,
   ShieldCheck,
   Sun,
+  Trash2,
   Upload,
   UserRound,
 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type ChangeEvent } from "react";
+import { DeleteAccountModal } from "@/components/delete-account-modal";
 import { PinSetupModal } from "@/components/pin-lock";
+import { PushSettings } from "@/components/push-settings";
 import {
   Avatar,
   Badge,
@@ -45,6 +52,9 @@ export default function SettingsPage() {
     updateProfile,
     setPin,
     lockWallet,
+    biometric,
+    registerBiometric,
+    removeBiometric,
     signOut,
     resetDemo,
     cloudMode,
@@ -58,6 +68,7 @@ export default function SettingsPage() {
   const [email, setEmail] = useState(me.email);
   const [error, setError] = useState("");
   const [pinOpen, setPinOpen] = useState(false);
+  const [deleteOpen, setDeleteOpen] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -342,6 +353,8 @@ export default function SettingsPage() {
         {/* privacy + data */}
         <FadeIn delay={0.15} className="xl:col-span-5">
           <div className="space-y-3.5">
+            <PushSettings />
+
             <section className="card p-5">
               <div className="flex items-start justify-between gap-3">
                 <div>
@@ -385,6 +398,67 @@ export default function SettingsPage() {
                 )}
               </div>
               <p className="mt-2 text-[9px] leading-relaxed text-faint">{t("ob.pinLater")}</p>
+            </section>
+
+            <section className="card p-5">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <h2 className="font-display text-[15px] font-semibold tracking-tight text-ink">
+                    {t("settings.biometric")}
+                  </h2>
+                  <p className="mt-1 text-[10.5px] leading-relaxed text-muted">
+                    {t("settings.biometricSub")}
+                  </p>
+                </div>
+                <Badge tone={biometric.enabled ? "positive" : "neutral"} dot>
+                  {biometric.enabled ? t("settings.biometricOn") : t("settings.biometricOff")}
+                </Badge>
+              </div>
+
+              <div className="mt-3 flex items-center gap-2.5 rounded-xl border border-line/10 bg-sunken/40 px-3 py-2.5">
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-brand/20 bg-brand/[0.07] text-brand">
+                  <Fingerprint size={15} />
+                </span>
+                <p className="min-w-0 flex-1 text-[10px] leading-relaxed text-faint">
+                  {!biometric.supported
+                    ? t("settings.biometricUnsupported")
+                    : !me.pinEnabled
+                      ? t("settings.biometricNeedPin")
+                      : biometric.enabled
+                        ? (biometric.label ?? t("settings.biometricOn"))
+                        : t("settings.biometricSupported")}
+                </p>
+              </div>
+
+              <div className="mt-3 flex flex-wrap items-center gap-2">
+                {biometric.enabled ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      removeBiometric();
+                      toast(t("toast.biometricRemoved"), "info");
+                    }}
+                    className="btn-quiet px-2.5 py-1.5 text-[10.5px] text-rose/80 hover:text-rose"
+                  >
+                    <ScanFace size={12} />
+                    {t("settings.biometricRemove")}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={!biometric.supported || !me.pinEnabled || biometric.busy}
+                    onClick={async () => {
+                      const result = await registerBiometric();
+                      if (result.ok) toast(t("toast.biometricSaved"));
+                      else toast(result.error ?? t("toast.biometricFailed"), "warn");
+                    }}
+                    className="btn-ghost px-3 py-1.5 text-[10.5px] disabled:opacity-40"
+                  >
+                    <Fingerprint size={12} />
+                    {biometric.busy ? t("pin.biometricPending") : t("settings.biometricEnable")}
+                  </button>
+                )}
+              </div>
             </section>
 
             <section className="card p-5">
@@ -434,17 +508,50 @@ export default function SettingsPage() {
           </div>
         </FadeIn>
 
-        {/* danger */}
+        {/* danger zone */}
         <FadeIn delay={0.2} className="xl:col-span-12">
           <section className="card p-5">
-            <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-start justify-between gap-3">
               <div>
-                <h2 className="font-display text-[13px] font-semibold text-ink">{t("settings.danger")}</h2>
-                <p className="mt-1 max-w-xl text-[10px] leading-relaxed text-muted">
-                  {cloudMode ? t("settings.cloudResetNote") : t("settings.resetHint")}
+                <h2 className="text-[10.5px] font-semibold uppercase tracking-[0.2em] text-rose/80">
+                  {t("settings.dangerZone")}
+                </h2>
+                <p className="mt-1.5 max-w-xl text-[10.5px] leading-relaxed text-muted">
+                  {t("settings.dangerZoneSub")}
                 </p>
               </div>
-              {!cloudMode && (
+              <ShieldAlert size={16} className="shrink-0 text-rose/70" />
+            </div>
+
+            <div className="mt-4 rounded-2xl border border-rose/25 bg-rose/[0.045] p-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-[12px] font-semibold text-ink">{t("settings.deleteAccount")}</p>
+                  <p className="mt-0.5 max-w-md text-[10px] leading-relaxed text-muted">
+                    {t("settings.deleteAccountSub")}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setDeleteOpen(true)}
+                  className="btn border border-rose/30 bg-rose/15 px-3.5 py-2 text-[10.5px] font-semibold text-rose hover:bg-rose/25"
+                >
+                  <Trash2 size={12} />
+                  {t("settings.deleteAccount")}
+                </button>
+              </div>
+              <p className="mt-3 flex items-start gap-2 border-t border-rose/15 pt-2.5 text-[10px] leading-relaxed text-rose/70">
+                <Info size={11} className="mt-0.5 shrink-0" />
+                {t("settings.deleteBalanceRule")}
+              </p>
+            </div>
+
+            {!cloudMode && (
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-line/10 bg-sunken/30 px-3.5 py-3">
+                <div className="min-w-0">
+                  <p className="text-[11px] font-semibold text-ink">{t("settings.danger")}</p>
+                  <p className="mt-0.5 max-w-md text-[10px] leading-relaxed text-muted">{t("settings.resetHint")}</p>
+                </div>
                 <button
                   type="button"
                   onClick={() => {
@@ -452,12 +559,17 @@ export default function SettingsPage() {
                     toast(t("toast.reset"), "info");
                     router.push("/hub");
                   }}
-                  className="btn-ghost border-rose/25 px-3.5 py-2 text-[10.5px] text-rose hover:bg-rose/10"
+                  className="btn-quiet px-2.5 py-1.5 text-[10.5px]"
                 >
                   <RotateCcw size={12} /> {t("settings.resetDemo")}
                 </button>
-              )}
-            </div>
+              </div>
+            )}
+
+            {cloudMode && (
+              <p className="mt-3 text-[10px] leading-relaxed text-faint">{t("settings.cloudResetNote")}</p>
+            )}
+
             <p className="mt-3 border-t border-line/10 pt-2.5 text-[9px] uppercase tracking-[0.14em] text-faint">
               {t("settings.version")}
             </p>
@@ -466,6 +578,7 @@ export default function SettingsPage() {
       </div>
 
       <PinSetupModal open={pinOpen} onClose={() => setPinOpen(false)} />
+      <DeleteAccountModal open={deleteOpen} onClose={() => setDeleteOpen(false)} />
     </div>
   );
 }

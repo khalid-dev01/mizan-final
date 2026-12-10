@@ -91,6 +91,7 @@ export function createSeedData(): MizanData {
     emoji: "🏠",
     currency: "EGP",
     receiptPolicy: "mandatory",
+    publicBalances: false,
     inviteCode: "MZN-4F7K",
     createdAt: monthsAgo(8, 12),
     members: [
@@ -108,6 +109,7 @@ export function createSeedData(): MizanData {
     emoji: "🌊",
     currency: "USD",
     receiptPolicy: "optional",
+    publicBalances: true,
     inviteCode: "MZN-9QX2",
     createdAt: monthsAgo(1, 18),
     members: [
@@ -127,6 +129,7 @@ export function createSeedData(): MizanData {
     emoji: "🏙️",
     currency: "EGP",
     receiptPolicy: "optional",
+    publicBalances: false,
     inviteCode: "MZN-7T2B",
     createdAt: monthsAgo(3, 6),
     members: [

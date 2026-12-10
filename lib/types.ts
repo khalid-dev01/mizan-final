@@ -16,15 +16,20 @@ export interface CurrencyMeta {
   decimals: number;
 }
 
+/**
+ * Display order across the whole app: the two new currencies (RWF, SDG) come
+ * first, then the earlier set. Every picker maps this array, so the order here
+ * is the order in space creation, expense creation, the switcher and settings.
+ */
 export const CURRENCIES: CurrencyMeta[] = [
+  { code: "RWF", symbol: "FRw", en: "Rwandan Franc", ar: "فرنك رواندي", seedRate: 1475, live: false, decimals: 0 },
+  { code: "SDG", symbol: "SDG", en: "Sudanese Pound", ar: "جنيه سوداني", seedRate: 600, live: false, decimals: 2 },
   { code: "EGP", symbol: "E£", en: "Egyptian Pound", ar: "جنيه مصري", seedRate: 48.6, live: false, decimals: 2 },
   { code: "USD", symbol: "$", en: "US Dollar", ar: "دولار أمريكي", seedRate: 1, live: true, decimals: 2 },
   { code: "EUR", symbol: "€", en: "Euro", ar: "يورو", seedRate: 0.92, live: true, decimals: 2 },
   { code: "GBP", symbol: "£", en: "British Pound", ar: "جنيه إسترليني", seedRate: 0.79, live: true, decimals: 2 },
   { code: "SAR", symbol: "SAR", en: "Saudi Riyal", ar: "ريال سعودي", seedRate: 3.75, live: false, decimals: 2 },
   { code: "AED", symbol: "AED", en: "UAE Dirham", ar: "درهم إماراتي", seedRate: 3.6725, live: false, decimals: 2 },
-  { code: "RWF", symbol: "FRw", en: "Rwandan Franc", ar: "فرنك رواندي", seedRate: 1475, live: false, decimals: 0 },
-  { code: "SDG", symbol: "SDG", en: "Sudanese Pound", ar: "جنيه سوداني", seedRate: 600, live: false, decimals: 2 },
 ];
 
 export const currencyMeta = (code: CurrencyCode): CurrencyMeta =>
@@ -113,6 +118,8 @@ export interface Group {
   emoji: string;
   currency: CurrencyCode;
   receiptPolicy: ReceiptPolicy;
+  /** Admin setting: show the full group ledger to every member. Default off. */
+  publicBalances: boolean;
   inviteCode: string;
   members: GroupMember[];
   createdAt: string;

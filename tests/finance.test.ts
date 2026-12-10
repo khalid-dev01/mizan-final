@@ -3,7 +3,9 @@ import {
   ceilToTenth,
   computeBalances,
   debtReason,
+  openBalanceFor,
   pairwiseBalances,
+  pairwiseLedger,
   round2,
   simplifyDebts,
   splitEqually,
@@ -182,6 +184,91 @@ describe("pairwiseBalances", () => {
     expect(balances.every((row) => row.to === "yousef")).toBe(true);
     expect(balances).toHaveLength(2);
     expect(round2(balances.reduce((sum, row) => sum + row.amount, 0))).toBe(495.4);
+  });
+});
+
+describe("openBalanceFor (account deletion rule)", () => {
+  it("blocks a debtor who still owes a share", () => {
+    const expenses = [expense("e1", "a", 100, [["a", 50], ["b", 50]])];
+    const check = openBalanceFor("b", expenses);
+
+    expect(check.open).toBe(true);
+    expect(check.owedByUser).toBe(50);
+    expect(check.owedToUser).toBe(0);
+    expect(check.debts).toEqual([{ from: "b", to: "a", amount: 50 }]);
+  });
+
+  it("blocks a creditor who is still owed money", () => {
+    const expenses = [expense("e1", "a", 100, [["a", 50], ["b", 50]])];
+    const check = openBalanceFor("a", expenses);
+
+    expect(check.open).toBe(true);
+    expect(check.owedToUser).toBe(50);
+    expect(check.owedByUser).toBe(0);
+    expect(check.debts).toEqual([{ from: "b", to: "a", amount: 50 }]);
+  });
+
+  it("lets a fully settled user leave", () => {
+    const expenses = [expense("e1", "a", 100, [["a", 50], ["b", 50]])];
+    const settlements = [settlement("b", "a", 50)];
+
+    expect(openBalanceFor("a", expenses, settlements)).toEqual({
+      open: false,
+      net: 0,
+      owedToUser: 0,
+      owedByUser: 0,
+      debts: [],
+    });
+  });
+
+  it("does not let a credit on one pair cancel a debt on another", () => {
+    const expenses = [
+      // a owes b 50.
+      expense("e1", "b", 50, [["a", 50]]),
+      // c owes a 50, so a's aggregate balance is 0 but two pairs are open.
+      expense("e2", "a", 50, [["c", 50]]),
+    ];
+    const balances = computeBalances(expenses);
+    expect(balances.a).toBe(0);
+
+    const check = openBalanceFor("a", expenses);
+    expect(check.open).toBe(true);
+    expect(check.owedToUser).toBe(50);
+    expect(check.owedByUser).toBe(50);
+    expect(check.debts).toHaveLength(2);
+  });
+
+  it("ignores a pending settlement, so the debt still blocks", () => {
+    const expenses = [expense("e1", "a", 100, [["a", 50], ["b", 50]])];
+
+    expect(openBalanceFor("a", expenses, [settlement("b", "a", 50, "pending")]).open).toBe(true);
+    expect(openBalanceFor("a", expenses, [settlement("b", "a", 50, "declined")]).open).toBe(true);
+  });
+
+  it("stays closed for a user with no shared history", () => {
+    const expenses = [expense("e1", "b", 40, [["b", 20], ["c", 20]])];
+
+    expect(openBalanceFor("a", expenses).open).toBe(false);
+    expect(openBalanceFor("a", [], []).open).toBe(false);
+  });
+
+  it("reads a balance the other way when the user is the higher id", () => {
+    const expenses = [expense("e1", "z", 30, [["z", 15], ["y", 15]])];
+    const check = openBalanceFor("y", expenses);
+
+    expect(check.open).toBe(true);
+    expect(check.owedByUser).toBe(15);
+    expect(check.debts).toEqual([{ from: "y", to: "z", amount: 15 }]);
+  });
+});
+
+describe("pairwiseLedger", () => {
+  it("keeps settled pairs and signs them from the lower id", () => {
+    const rows = pairwiseLedger([expense("e1", "a", 40, [["a", 20], ["b", 20]])], [
+      settlement("b", "a", 20),
+    ]);
+
+    expect(rows).toEqual([{ low: "a", high: "b", net: 0 }]);
   });
 });
 

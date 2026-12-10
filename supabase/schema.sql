@@ -124,6 +124,7 @@ create table if not exists public.groups (
   emoji          text not null default '🏠',
   currency       public.currency_code not null,
   receipt_policy public.receipt_policy not null default 'optional',
+  public_balances boolean not null default false,
   invite_code    text not null unique
     default ('MZN-' || upper(substr(md5(random()::text || clock_timestamp()::text), 1, 6))),
   created_by     uuid not null references public.profiles (id),
@@ -134,6 +135,11 @@ comment on column public.groups.currency is
   'Fixed at creation. A trigger rejects updates so historical shares stay comparable.';
 comment on column public.groups.invite_code is
   'Case-insensitive join code, e.g. MZN-4F7K1A. Entered through join_group_by_code().';
+comment on column public.groups.public_balances is
+  'Admin switch: when false only the admin sees the full pairwise ledger. Off by default.';
+
+-- Existing projects: add the column without dropping the table.
+alter table public.groups add column if not exists public_balances boolean not null default false;
 
 create table if not exists public.group_members (
   group_id  uuid not null references public.groups (id) on delete cascade,
@@ -1225,7 +1231,7 @@ grant update (username, display_name, avatar_url, avatar_tone, base_currency,
 -- groups: no client INSERT (create_space() owns that) and no DELETE.
 revoke all on public.groups from authenticated;
 grant select on public.groups to authenticated;
-grant update (name, description, emoji, receipt_policy) on public.groups to authenticated;
+grant update (name, description, emoji, receipt_policy, public_balances) on public.groups to authenticated;
 
 -- group_members: admins invite / pause / promote / remove.
 revoke all on public.group_members from authenticated;

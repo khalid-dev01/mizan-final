@@ -38,6 +38,7 @@ import {
   Field,
   Modal,
   Segmented,
+  Switch,
   Tabs,
 } from "@/components/ui/primitives";
 import { debtReason, pairwiseBalances, round2 } from "@/lib/finance";
@@ -64,6 +65,7 @@ export default function GroupPage() {
     setMemberStatus,
     removeMember,
     setReceiptPolicy,
+    setPublicBalances,
   } = useMizan();
   const me = state.profile;
   const rawId = (params as { id?: string | string[] } | null)?.id;
@@ -109,6 +111,8 @@ export default function GroupPage() {
 
   const myMembership = group.members.find((member) => member.userId === me.id)!;
   const isAdmin = myMembership.role === "admin";
+  /** The full ledger is admin-only unless the admin shares it with the space. */
+  const canSeeLedger = isAdmin || Boolean(group.publicBalances);
 
   const expenses = state.expenses
     .filter((expense) => expense.groupId === group.id)
@@ -128,6 +132,13 @@ export default function GroupPage() {
   const pendingOutgoing = settlements.filter(
     (settlement) => settlement.status === "pending" && settlement.from === me.id,
   );
+  const owedToMe = transfers.filter((transfer) => transfer.to === me.id);
+  const iOwe = transfers.filter((transfer) => transfer.from === me.id);
+  const pendingTo = (userId: string) =>
+    settlements.find(
+      (settlement) =>
+        settlement.status === "pending" && settlement.from === me.id && settlement.to === userId,
+    );
   const confirmedSettlements = settlements.filter((settlement) => settlement.status === "confirmed");
   const ledgerTotal = round2(Object.values(balances).reduce((acc, value) => acc + value, 0));
 
@@ -316,7 +327,7 @@ export default function GroupPage() {
         layoutId={`group-${group.id}`}
         tabs={[
           { id: "expenses", label: t("group.tab.expenses"), count: expenses.length },
-          { id: "balances", label: t("group.tab.balances"), count: transfers.length },
+          { id: "balances", label: t("group.tab.balances"), count: canSeeLedger ? transfers.length : undefined },
           { id: "members", label: t("group.tab.members"), count: group.members.length },
           { id: "audit", label: t("group.tab.audit") },
         ]}
@@ -383,7 +394,11 @@ export default function GroupPage() {
                 </button>
               </div>
               <div className="mt-2.5 space-y-2">
-                {transfers.length === 0 ? (
+                {!canSeeLedger ? (
+                  <p className="flex items-start gap-2 rounded-xl bg-sunken/40 px-3 py-2.5 text-[10.5px] leading-relaxed text-muted">
+                    <Lock size={11} className="mt-0.5 shrink-0" /> {t("group.ledgerPrivate")}
+                  </p>
+                ) : transfers.length === 0 ? (
                   <p className="rounded-xl bg-jade/[0.06] px-3 py-2.5 text-[10.5px] text-jade">{t("group.noTransfers")}</p>
                 ) : (
                   transfers.slice(0, 3).map((transfer) => (
@@ -430,11 +445,115 @@ export default function GroupPage() {
 
       {tab === "balances" && (
         <div className="grid grid-cols-1 gap-3.5 xl:grid-cols-12">
+          <section className="card p-5 xl:col-span-12">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <h2 className="font-display text-[14px] font-semibold text-ink">{t("group.yourPosition")}</h2>
+                <p className="mt-0.5 text-[10px] text-faint">{t("group.personalSub")}</p>
+              </div>
+              <p
+                className={cn(
+                  "font-display text-[19px] font-semibold tabular-nums tracking-tight sm:text-[22px]",
+                  myNet > 0.005 ? "text-jade" : myNet < -0.005 ? "text-rose" : "text-ink",
+                )}
+              >
+                {formatMoney(myNet, group.currency, locale, { signed: myNet > 0 })}
+              </p>
+            </div>
+
+            <div className="mt-3 grid gap-3 sm:grid-cols-2">
+              {/* owed to you */}
+              <div className="rounded-2xl border border-jade/20 bg-jade/[0.05] p-3.5">
+                <p className="flex items-center gap-1.5 text-[9.5px] font-semibold uppercase tracking-wide text-jade">
+                  <ArrowUpRight size={11} /> {t("group.owedToYou")}
+                </p>
+                {owedToMe.length === 0 ? (
+                  <p className="mt-2 text-[10.5px] text-faint">{t("group.noDirectDebts")}</p>
+                ) : (
+                  <ul className="mt-2 space-y-1.5">
+                    {owedToMe.map((transfer) => (
+                      <li
+                        key={`owed-${transfer.from}`}
+                        className="flex items-center gap-2 rounded-xl border border-line/10 bg-surface/60 px-2.5 py-2"
+                      >
+                        <Avatar
+                          name={memberName(transfer.from)}
+                          tone={group.members.find((m) => m.userId === transfer.from)?.avatarTone}
+                          size="xs"
+                        />
+                        <span className="min-w-0 flex-1 truncate text-[11px] font-medium text-ink">
+                          {memberName(transfer.from)}
+                        </span>
+                        <span className="shrink-0 text-[11px] font-semibold tabular-nums text-jade">
+                          {formatMoney(transfer.amount, group.currency, locale)}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+
+              {/* you owe, with a direct settle button per person */}
+              <div className="rounded-2xl border border-rose/20 bg-rose/[0.04] p-3.5">
+                <p className="flex items-center gap-1.5 text-[9.5px] font-semibold uppercase tracking-wide text-rose">
+                  <ArrowLeft size={11} className="rotate-45" /> {t("group.youOwe")}
+                </p>
+                {iOwe.length === 0 ? (
+                  <p className="mt-2 text-[10.5px] text-faint">{t("group.noDirectDebts")}</p>
+                ) : (
+                  <ul className="mt-2 space-y-1.5">
+                    {iOwe.map((transfer) => {
+                      const pending = pendingTo(transfer.to);
+                      return (
+                        <li
+                          key={`owe-${transfer.to}`}
+                          className="flex flex-wrap items-center gap-2 rounded-xl border border-line/10 bg-surface/60 px-2.5 py-2"
+                        >
+                          <Avatar
+                            name={memberName(transfer.to)}
+                            tone={group.members.find((m) => m.userId === transfer.to)?.avatarTone}
+                            size="xs"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate text-[11px] font-medium text-ink">{memberName(transfer.to)}</p>
+                            <p className="text-[10px] font-semibold tabular-nums text-rose">
+                              {formatMoney(transfer.amount, group.currency, locale)}
+                            </p>
+                          </div>
+                          {pending ? (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-amber/10 px-2 py-1 text-[9px] font-semibold text-amber">
+                              <Clock size={9} /> {t("group.pendingConfirm")}
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setSettleTarget(transfer.to)}
+                              className="btn-primary px-2.5 py-1.5 text-[10px]"
+                            >
+                              <HandCoins size={11} /> {t("group.settle")}
+                            </button>
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </div>
+            </div>
+          </section>
+
           <section className="card p-5 xl:col-span-7">
             <h2 className="font-display text-[14px] font-semibold text-ink">{t("group.balancesTitle")}</h2>
             <p className="mt-0.5 text-[10px] text-faint">{t("group.balancesSub")}</p>
 
-            {transfers.length === 0 ? (
+            {!canSeeLedger && (
+              <div className="mt-4 flex items-start gap-2.5 rounded-2xl border border-line/10 bg-sunken/40 px-4 py-4">
+                <Lock size={14} className="mt-0.5 shrink-0 text-muted" />
+                <p className="text-[11px] leading-relaxed text-muted">{t("group.ledgerPrivate")}</p>
+              </div>
+            )}
+
+            {canSeeLedger && (transfers.length === 0 ? (
               <div className="mt-4 rounded-2xl border border-jade/20 bg-jade/[0.05] px-4 py-5 text-center">
                 <CheckCheck size={18} className="mx-auto text-jade" />
                 <p className="mt-2 text-[11.5px] font-medium text-jade">{t("group.noTransfers")}</p>
@@ -502,8 +621,9 @@ export default function GroupPage() {
                   );
                 })}
               </ul>
-            )}
+            ))}
 
+            {canSeeLedger && (
             <div className="mt-5 border-t border-line/10 pt-4">
               <h3 className="text-[11px] font-semibold uppercase tracking-[0.12em] text-faint">
                 {t("group.membersTitle")}
@@ -520,19 +640,22 @@ export default function GroupPage() {
                           <span className="ms-1.5 text-[9px] uppercase text-amber">{t("common.paused")}</span>
                         )}
                       </span>
-                      <span
-                        className={cn(
-                          "text-[11px] font-semibold tabular-nums",
-                          net > 0.005 ? "text-jade" : net < -0.005 ? "text-rose" : "text-faint",
-                        )}
-                      >
-                        {formatMoney(net, group.currency, locale, { signed: net > 0 })}
-                      </span>
+                      {canSeeLedger && (
+                        <span
+                          className={cn(
+                            "text-[11px] font-semibold tabular-nums",
+                            net > 0.005 ? "text-jade" : net < -0.005 ? "text-rose" : "text-faint",
+                          )}
+                        >
+                          {formatMoney(net, group.currency, locale, { signed: net > 0 })}
+                        </span>
+                      )}
                     </li>
                   );
                 })}
               </ul>
             </div>
+            )}
           </section>
 
           <section className="card xl:col-span-5">
@@ -575,6 +698,7 @@ export default function GroupPage() {
               {group.members.map((member) => {
                 const net = balances[member.userId] ?? 0;
                 const isSelf = member.userId === me.id;
+                const showNet = canSeeLedger || isSelf;
                 return (
                   <li
                     key={member.userId}
@@ -596,14 +720,16 @@ export default function GroupPage() {
                       <Badge tone={member.status === "active" ? "positive" : "pending"} dot>
                         {member.status === "active" ? t("common.active") : t("common.paused")}
                       </Badge>
-                      <span
-                        className={cn(
-                          "text-[10.5px] font-semibold tabular-nums",
-                          net > 0.005 ? "text-jade" : net < -0.005 ? "text-rose" : "text-faint",
-                        )}
-                      >
-                        {formatMoney(net, group.currency, locale, { signed: net > 0 })}
-                      </span>
+                      {showNet && (
+                        <span
+                          className={cn(
+                            "text-[10.5px] font-semibold tabular-nums",
+                            net > 0.005 ? "text-jade" : net < -0.005 ? "text-rose" : "text-faint",
+                          )}
+                        >
+                          {formatMoney(net, group.currency, locale, { signed: net > 0 })}
+                        </span>
+                      )}
                     </div>
                     {isAdmin && !isSelf && member.role !== "admin" && (
                       <div className="flex w-full items-center justify-end gap-1.5 border-t border-line/10 pt-2">
@@ -697,6 +823,25 @@ export default function GroupPage() {
                   <span className="rounded-full bg-ink/[0.05] px-2.5 py-1 text-[10px] font-semibold text-muted">
                     {group.currency}
                   </span>
+                </div>
+
+                <div className="flex items-start justify-between gap-2 border-t border-line/10 pt-3">
+                  <div className="min-w-0">
+                    <span className="label">{t("group.publicBalances")}</span>
+                    <p className="mt-1 text-[9.5px] leading-relaxed text-faint">
+                      {t("group.publicBalancesHint")}
+                    </p>
+                  </div>
+                  <Switch
+                    checked={Boolean(group.publicBalances)}
+                    disabled={!isAdmin}
+                    onChange={(next) => {
+                      const result = setPublicBalances(group.id, next);
+                      if (result.ok) toast(t("toast.privacyUpdated"));
+                      else toast(t("toast.notAllowed"), "warn");
+                    }}
+                    label={t("group.publicBalances")}
+                  />
                 </div>
               </div>
             </section>
@@ -1148,14 +1293,19 @@ function SettleModal({
   suggested: number;
   onDone: () => void;
 }) {
-  const { t, locale, state, requestSettlement, toast, groupBalances } = useMizan();
+  const { t, locale, state, requestSettlement, toast } = useMizan();
   const [amount, setAmount] = useState(String(Math.max(0.1, Math.round(suggested * 100) / 100)));
   const [note, setNote] = useState("");
   const [error, setError] = useState("");
 
   const group = state.groups.find((candidate) => candidate.id === groupId);
   const creditor = group?.members.find((member) => member.userId === creditorId);
-  const myNet = groupBalances(groupId)[state.profile.id] ?? 0;
+  // Only the direct debt to this person can be settled from here.
+  const myDebt =
+    pairwiseBalances(
+      state.expenses.filter((expense) => expense.groupId === groupId),
+      state.settlements.filter((settlement) => settlement.groupId === groupId),
+    ).find((transfer) => transfer.from === state.profile.id && transfer.to === creditorId)?.amount ?? 0;
 
   const submit = () => {
     const value = safeNumber(amount);
@@ -1163,7 +1313,7 @@ function SettleModal({
       setError(t("form.invalidAmount"));
       return;
     }
-    if (value > Math.abs(myNet) + 0.02) {
+    if (value > myDebt + 0.02) {
       setError(t("settle.insufficient"));
       return;
     }
@@ -1209,7 +1359,7 @@ function SettleModal({
         </div>
         <span className="text-[10px] text-faint">
           {t("group.youOwe")}{" "}
-          <span className="font-semibold text-rose">{formatMoney(Math.abs(myNet), currency, locale)}</span>
+          <span className="font-semibold text-rose">{formatMoney(myDebt, currency, locale)}</span>
         </span>
       </div>
 
