@@ -22,6 +22,7 @@ import { BrandLockup, LogoMark } from "@/components/brand/logo";
 import { Avatar, Badge, Field, IconButton, Segmented } from "@/components/ui/primitives";
 import { FadeIn } from "@/components/ui/motion";
 import { formatMoney } from "@/lib/format";
+import { supabase } from "@/lib/supabase/client";
 import { useMizan } from "@/lib/store";
 import type { Locale } from "@/lib/types";
 import { cn, isEmail, isValidUsername, normalizeUsername } from "@/lib/utils";
@@ -52,6 +53,7 @@ export default function AuthPage() {
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
+  const [resetBusy, setResetBusy] = useState(false);
 
   useEffect(() => {
     if (!hydrated) return;
@@ -100,6 +102,34 @@ export default function AuthPage() {
       router.push(result.onboarded === false ? "/onboarding" : "/hub");
     } finally {
       setBusy(false);
+    }
+  };
+
+  const forgotPassword = async () => {
+    setNotice("");
+    setErrors({});
+    if (!cloudMode) {
+      setNotice(t("auth.forgotUnavailable"));
+      return;
+    }
+    if (!isEmail(email)) {
+      setErrors({ email: t("auth.errorEmail") });
+      return;
+    }
+    setResetBusy(true);
+    try {
+      const { error } = await supabase().auth.resetPasswordForEmail(email.trim(), {
+        redirectTo: `${window.location.origin}/reset-password`,
+      });
+      if (error) {
+        setErrors({ form: t("auth.forgotFailed") });
+        return;
+      }
+      setNotice(t("auth.forgotSent"));
+    } catch {
+      setErrors({ form: t("auth.forgotFailed") });
+    } finally {
+      setResetBusy(false);
     }
   };
 
@@ -299,6 +329,19 @@ export default function AuthPage() {
                     </button>
                   </div>
                 </Field>
+
+                {mode === "signin" && (
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      onClick={() => void forgotPassword()}
+                      disabled={resetBusy}
+                      className="text-[10.5px] font-medium text-muted underline-offset-4 transition hover:text-brand hover:underline disabled:opacity-50"
+                    >
+                      {resetBusy ? t("auth.forgotSending") : t("auth.forgot")}
+                    </button>
+                  </div>
+                )}
 
                 {errors.form && (
                   <p className="flex items-start gap-1.5 rounded-xl border border-rose/25 bg-rose/[0.06] px-3 py-2 text-[10.5px] font-medium leading-relaxed text-rose">

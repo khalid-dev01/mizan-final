@@ -5,7 +5,7 @@ import { Delete, Fingerprint, KeyRound, Loader2, Lock, ShieldCheck } from "lucid
 import { BrandLockup } from "@/components/brand/logo";
 import { useEffect, useState, type ReactNode } from "react";
 import { Modal } from "@/components/ui/primitives";
-import { useMizan } from "@/lib/store";
+import { useMizanActions, useMizanData, useMizanUi } from "@/lib/store";
 import { cn } from "@/lib/utils";
 
 /** Numeric keypad shared by the gate and the setup flow. */
@@ -85,10 +85,15 @@ function Keypad({
 }
 
 export function PinGate({ children }: { children: ReactNode }) {
-  const { state, pinUnlocked, unlockPin, unlockWithBiometric, biometric, signOut, t } = useMizan();
+  const { state } = useMizanData();
+  const { pinUnlocked, unlockPin, unlockWithBiometric, biometric, t, toast } = useMizanUi();
+  const { signOut, forgotPin } = useMizanActions();
   const [value, setValue] = useState("");
   const [error, setError] = useState(false);
   const [bioError, setBioError] = useState(false);
+  const [forgotOpen, setForgotOpen] = useState(false);
+  const [forgotBusy, setForgotBusy] = useState(false);
+  const [forgotError, setForgotError] = useState("");
 
   const locked = state.profile.pinEnabled && !pinUnlocked;
 
@@ -114,17 +119,22 @@ export function PinGate({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (value.length !== 4) return;
-    const ok = unlockPin(value);
-    if (!ok) {
-      setError(true);
-      const timeout = window.setTimeout(() => {
-        setError(false);
-        setValue("");
-      }, 600);
-      return () => window.clearTimeout(timeout);
-    }
-    setValue("");
-    return undefined;
+    let alive = true;
+    void unlockPin(value).then((ok) => {
+      if (!alive) return;
+      if (!ok) {
+        setError(true);
+        window.setTimeout(() => {
+          setError(false);
+          setValue("");
+        }, 600);
+        return;
+      }
+      setValue("");
+    });
+    return () => {
+      alive = false;
+    };
   }, [value, unlockPin]);
 
   if (!locked) return <>{children}</>;
@@ -208,6 +218,58 @@ export function PinGate({ children }: { children: ReactNode }) {
             </p>
           </motion.div>
 
+          {forgotOpen ? (
+            <div className="mx-auto w-full max-w-sm rounded-2xl border border-amber/25 bg-amber/[0.06] px-4 py-3.5 text-start">
+              <p className="text-[11.5px] font-semibold text-ink">{t("pin.forgotTitle")}</p>
+              <p className="mt-1 text-[10.5px] leading-relaxed text-muted">{t("pin.forgotBody")}</p>
+              {forgotError && (
+                <p role="alert" className="mt-2 text-[10.5px] font-medium text-rose">
+                  {forgotError}
+                </p>
+              )}
+              <div className="mt-3 flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setForgotOpen(false);
+                    setForgotError("");
+                  }}
+                  disabled={forgotBusy}
+                  className="btn-ghost flex-1 justify-center py-2.5 text-[11px] disabled:opacity-50"
+                >
+                  {t("common.cancel")}
+                </button>
+                <button
+                  type="button"
+                  disabled={forgotBusy}
+                  onClick={async () => {
+                    setForgotBusy(true);
+                    setForgotError("");
+                    try {
+                      await forgotPin();
+                      toast(t("pin.resetDone"), "info");
+                    } catch {
+                      setForgotError(t("pin.forgotFailed"));
+                    } finally {
+                      setForgotBusy(false);
+                    }
+                  }}
+                  className="btn-primary flex-1 justify-center py-2.5 text-[11px] disabled:opacity-60"
+                >
+                  {forgotBusy ? t("common.loading") : t("pin.forgotConfirm")}
+                </button>
+              </div>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setForgotOpen(true)}
+              className="mx-auto flex min-h-[44px] items-center gap-1.5 text-[10.5px] font-medium text-faint underline-offset-4 transition hover:text-amber hover:underline"
+            >
+              <KeyRound size={12} /> {t("pin.forgot")}
+            </button>
+          )}
+
           <button
             type="button"
             onClick={() => void signOut()}
@@ -222,7 +284,8 @@ export function PinGate({ children }: { children: ReactNode }) {
 }
 
 export function PinSetupModal({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const { t, setPin, toast, state } = useMizan();
+  const { t, setPin, toast } = useMizanUi();
+  const { state } = useMizanData();
   const [stage, setStage] = useState<"create" | "confirm">("create");
   const [first, setFirst] = useState("");
   const [second, setSecond] = useState("");
@@ -251,8 +314,7 @@ export function PinSetupModal({ open, onClose }: { open: boolean; onClose: () =>
       setSecond(next);
       if (next.length === 4) {
         if (next === first) {
-          setPin(next);
-          toast(t("toast.pinSaved"));
+          void setPin(next).then(() => toast(t("toast.pinSaved")));
           onClose();
         } else {
           setError(t("pin.mismatch"));
@@ -292,8 +354,7 @@ export function PinSetupModal({ open, onClose }: { open: boolean; onClose: () =>
           <button
             type="button"
             onClick={() => {
-              setPin(null);
-              toast(t("toast.pinRemoved"), "info");
+              void setPin(null).then(() => toast(t("toast.pinRemoved"), "info"));
               onClose();
             }}
             className="mt-4 text-[10.5px] font-medium text-rose/80 hover:text-rose"

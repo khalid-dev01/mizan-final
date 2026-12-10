@@ -4,18 +4,21 @@ import { motion } from "framer-motion";
 import { ShieldAlert, TriangleAlert } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Field, Modal } from "@/components/ui/primitives";
-import { useMizan } from "@/lib/store";
+import { verifyPin } from "@/lib/pin";
+import { useMizanActions, useMizanData, useMizanUi } from "@/lib/store";
 
 export function DeleteAccountModal({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const { t, state, cloudMode, deleteAccount, toast } = useMizan();
+  const { state, cloudMode } = useMizanData();
+  const { t, toast } = useMizanUi();
+  const { deleteAccount } = useMizanActions();
   const [word, setWord] = useState("");
   const [pin, setPin] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [pinOk, setPinOk] = useState(false);
 
   const pinEnabled = state.profile.pinEnabled;
-  const pinMatches = pinEnabled && pin.length === 4 && pin === state.profile.pin;
-  const confirmed = word.trim().toUpperCase() === "DELETE" || pinMatches;
+  const confirmed = word.trim().toUpperCase() === "DELETE" || (pinEnabled && pinOk);
 
   useEffect(() => {
     if (open) {
@@ -23,6 +26,7 @@ export function DeleteAccountModal({ open, onClose }: { open: boolean; onClose: 
       setPin("");
       setBusy(false);
       setError("");
+      setPinOk(false);
     }
   }, [open]);
 
@@ -83,7 +87,16 @@ export function DeleteAccountModal({ open, onClose }: { open: boolean; onClose: 
               value={pin}
               inputMode="numeric"
               maxLength={4}
-              onChange={(event) => setPin(event.target.value.replace(/\D/g, "").slice(0, 4))}
+              onChange={(event) => {
+                const next = event.target.value.replace(/\D/g, "").slice(0, 4);
+                setPin(next);
+                if (next.length !== 4) {
+                  setPinOk(false);
+                  return;
+                }
+                // The stored value is a hash, so compare it, never the digits.
+                void verifyPin(next, state.profile.pin).then(setPinOk);
+              }}
               placeholder="••••"
               dir="ltr"
               disabled={busy}

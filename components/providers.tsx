@@ -4,7 +4,7 @@ import { AnimatePresence, motion } from "framer-motion";
 import { Check, Info, TriangleAlert, X } from "lucide-react";
 import { useEffect, type ReactNode } from "react";
 import { reconcilePushOwner, registerServiceWorker } from "@/lib/push";
-import { MizanProvider, useMizan } from "@/lib/store";
+import { MizanProvider, useMizanData, useMizanUi } from "@/lib/store";
 
 /**
  * Registers /sw.js on client load so push notifications can reach an installed
@@ -12,7 +12,7 @@ import { MizanProvider, useMizan } from "@/lib/store";
  * It also drops a device subscription that belongs to a previous account.
  */
 function ServiceWorkerRegistrar() {
-  const { state, hydrated } = useMizan();
+  const { state, hydrated } = useMizanData();
 
   useEffect(() => {
     void registerServiceWorker();
@@ -27,7 +27,7 @@ function ServiceWorkerRegistrar() {
 }
 
 function Toaster() {
-  const { toasts } = useMizan();
+  const { toasts } = useMizanUi();
   return (
     <div className="pointer-events-none fixed inset-x-0 bottom-24 z-[100] flex flex-col items-center gap-2 px-4 sm:bottom-8 sm:items-end sm:px-6">
       <AnimatePresence initial={false}>

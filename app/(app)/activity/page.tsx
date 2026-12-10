@@ -14,6 +14,7 @@ import Link from "next/link";
 import { useState } from "react";
 import { Badge, EmptyState, Segmented, Switch } from "@/components/ui/primitives";
 import { dayLabel, timeAgo } from "@/lib/format";
+import { notificationText } from "@/lib/notification-text";
 import { useMizan } from "@/lib/store";
 import type { NotificationKind } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -105,6 +106,7 @@ export default function ActivityPage() {
                   <ul className="divide-hair">
                     {group.map((notification) => {
                       const Icon = ICONS[notification.kind];
+                      const text = notificationText(notification.kind, notification.actorName, t);
                       const groupMeta = state.groups.find((candidate) => candidate.id === notification.groupId);
                       const isMember = groupMeta?.members.some((member) => member.userId === state.profile.id);
                       return (
@@ -126,7 +128,7 @@ export default function ActivityPage() {
                             <div className="min-w-0 flex-1">
                               <div className="flex items-start justify-between gap-2">
                                 <p className="text-[12px] font-medium leading-snug text-ink">
-                                  {notification.title}
+                                  {text.title}
                                 </p>
                                 {!notification.read && (
                                   <button
@@ -138,7 +140,7 @@ export default function ActivityPage() {
                                 )}
                               </div>
                               <p className="mt-0.5 text-[10.5px] leading-relaxed text-muted">
-                                {notification.body}
+                                {text.body}
                               </p>
                               <div className="mt-1.5 flex flex-wrap items-center gap-2">
                                 <span className="text-[9px] uppercase tracking-wide text-faint">

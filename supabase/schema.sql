@@ -78,7 +78,7 @@ exception when duplicate_object then null; end $$;
 do $$ begin
   create type public.audit_action as enum (
     'expense.created', 'expense.edited',
-    'settlement.requested', 'settlement.confirmed', 'settlement.declined',
+    'settlement.requested', 'settlement.confirmed', 'settlement.declined', 'settlement.cancelled',
     'member.paused', 'member.resumed', 'member.added', 'member.removed',
     'settings.updated'
   );
@@ -125,6 +125,7 @@ create table if not exists public.groups (
   currency       public.currency_code not null,
   receipt_policy public.receipt_policy not null default 'optional',
   public_balances boolean not null default false,
+  alerts_enabled boolean not null default true,
   invite_code    text not null unique
     default ('MZN-' || upper(substr(md5(random()::text || clock_timestamp()::text), 1, 6))),
   created_by     uuid not null references public.profiles (id),
@@ -137,9 +138,12 @@ comment on column public.groups.invite_code is
   'Case-insensitive join code, e.g. MZN-4F7K1A. Entered through join_group_by_code().';
 comment on column public.groups.public_balances is
   'Admin switch: when false only the admin sees the full pairwise ledger. Off by default.';
+comment on column public.groups.alerts_enabled is
+  'Master switch for space alerts. When false the cron sends no alert for this space.';
 
--- Existing projects: add the column without dropping the table.
+-- Existing projects: add the columns without dropping the table.
 alter table public.groups add column if not exists public_balances boolean not null default false;
+alter table public.groups add column if not exists alerts_enabled boolean not null default true;
 
 create table if not exists public.group_members (
   group_id  uuid not null references public.groups (id) on delete cascade,
@@ -152,6 +156,29 @@ create table if not exists public.group_members (
 
 comment on column public.group_members.status is
   'Paused members keep read access to history but are excluded from new bills.';
+
+-- Space alerts: a monthly reminder (title + day of month) pushed to members.
+-- No unique rule on group_id: each space keeps up to 10 alerts.
+create table if not exists public.group_alerts (
+  id                 uuid primary key default gen_random_uuid(),
+  group_id           uuid not null references public.groups (id) on delete cascade,
+  created_by         uuid not null references public.profiles (id) on delete cascade,
+  title              text not null check (char_length(title) between 1 and 120),
+  target_date        date not null,
+  day_of_month       smallint check (day_of_month between 1 and 28),
+  notify_days_before integer not null default 3 check (notify_days_before between 0 and 10),
+  recurrence         text not null default 'monthly' check (recurrence in ('once','weekly','monthly')),
+  is_active          boolean not null default true,
+  last_sent_date     date,
+  created_at         timestamptz not null default now()
+);
+
+create index if not exists group_alerts_group_idx on public.group_alerts (group_id);
+create index if not exists group_alerts_active_idx on public.group_alerts (is_active, target_date);
+
+-- Existing projects: day_of_month and alerts_enabled, without dropping data.
+alter table public.group_alerts add column if not exists day_of_month smallint;
+alter table public.groups add column if not exists alerts_enabled boolean not null default true;
 
 create table if not exists public.expenses (
   id              uuid primary key default gen_random_uuid(),
@@ -193,6 +220,9 @@ create table if not exists public.expense_shares (
   primary key (expense_id, user_id)
 );
 
+-- The primary key leads with expense_id; "bills that include me" needs user_id.
+create index if not exists expense_shares_user_idx on public.expense_shares (user_id);
+
 create table if not exists public.settlements (
   id           uuid primary key default gen_random_uuid(),
   group_id     uuid not null references public.groups (id) on delete restrict,
@@ -211,6 +241,9 @@ create table if not exists public.settlements (
 create index if not exists settlements_group_idx on public.settlements (group_id, created_at desc);
 create index if not exists settlements_pending_idx
   on public.settlements (group_id, to_user) where status = 'pending';
+-- Pending receipts addressed to one member, across spaces.
+create index if not exists settlements_pending_to_idx
+  on public.settlements (to_user, created_at desc) where status = 'pending';
 
 create table if not exists public.personal_transactions (
   id               uuid primary key default gen_random_uuid(),
@@ -650,12 +683,15 @@ drop trigger if exists expenses_after_update on public.expenses;
 create trigger expenses_after_update after update on public.expenses
   for each row execute function public.expenses_after_update();
 
--- No hard deletes. Ever.
+-- No hard deletes. Ever, except the deliberate purge inside delete_group().
 create or replace function public.expenses_block_delete()
 returns trigger
 language plpgsql
 as $$
 begin
+  if current_setting('mizan.group_purge', true) = 'on' then
+    return old;
+  end if;
   raise exception 'bills are immutable — edit the entry instead so the audit trail keeps the previous version';
 end $$;
 
@@ -821,6 +857,9 @@ returns trigger
 language plpgsql
 as $$
 begin
+  if current_setting('mizan.group_purge', true) = 'on' then
+    return old;
+  end if;
   raise exception 'settlements are immutable; record a new settlement instead';
 end $$;
 
@@ -1095,6 +1134,7 @@ alter table public.personal_transactions enable row level security;
 alter table public.budgets               enable row level security;
 alter table public.notifications         enable row level security;
 alter table public.audit_logs            enable row level security;
+alter table public.group_alerts          enable row level security;
 
 -- profiles: everyone signed in can read the public columns (column grants
 -- below); only the owner writes their own row.
@@ -1135,6 +1175,28 @@ create policy members_admin_update on public.group_members
 drop policy if exists members_admin_delete on public.group_members;
 create policy members_admin_delete on public.group_members
   for delete to authenticated using (public.is_group_admin(group_id));
+
+-- group_alerts: every member of the space manages its alerts. The master
+-- switch is the groups.alerts_enabled column, so the groups_update policy
+-- keeps it admin-only.
+drop policy if exists group_alerts_member_read on public.group_alerts;
+create policy group_alerts_member_read on public.group_alerts
+  for select to authenticated using (public.is_group_member(group_id));
+
+drop policy if exists group_alerts_member_insert on public.group_alerts;
+create policy group_alerts_member_insert on public.group_alerts
+  for insert to authenticated
+  with check (public.is_group_member(group_id) and created_by = auth.uid());
+
+drop policy if exists group_alerts_member_update on public.group_alerts;
+create policy group_alerts_member_update on public.group_alerts
+  for update to authenticated
+  using (public.is_group_member(group_id))
+  with check (public.is_group_member(group_id));
+
+drop policy if exists group_alerts_member_delete on public.group_alerts;
+create policy group_alerts_member_delete on public.group_alerts
+  for delete to authenticated using (public.is_group_member(group_id));
 
 -- expenses: members read and create; only the creator edits; nobody deletes.
 drop policy if exists expenses_read on public.expenses;

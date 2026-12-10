@@ -17,6 +17,7 @@ import { detachPushDevice, sendGroupPush } from "./push";
 import { translate, type TKey } from "./i18n";
 import { createSeedData, DIRECTORY, ME, type MizanData } from "./seed";
 import { isCloudConfigured } from "./supabase/config";
+import { hashPin, isHashedPin, verifyPin } from "./pin";
 
 type CloudApi = typeof import("./supabase/api");
 let apiPromise: Promise<CloudApi> | null = null;
@@ -143,9 +144,17 @@ export interface MizanContextValue {
   notificationsOpen: boolean;
   pinUnlocked: boolean;
   unreadCount: number;
+  /** Older bills or audit rows exist beyond the loaded page. */
+  hasMore: { expenses: boolean; audit: boolean };
+  /** The last cloud write failed; the banner offers a retry. */
+  syncIssue: { message: string; at: number } | null;
+  retrySync: () => void;
+  dismissSyncIssue: () => void;
   signIn: (email: string, password?: string) => Promise<AuthResult>;
   signUp: (input: { email: string; password: string; name: string; username: string }) => Promise<AuthResult>;
   signOut: () => Promise<void>;
+  /** Forgot PIN: clear the device PIN digest, then sign out cleanly. */
+  forgotPin: () => Promise<void>;
   authBusy: boolean;
   /** Real Supabase project configured in .env.local. */
   cloudMode: boolean;
@@ -160,8 +169,8 @@ export interface MizanContextValue {
   setTheme: (theme: ThemeMode) => void;
   setNotificationsEnabled: (enabled: boolean) => void;
   setBaseCurrency: (code: CurrencyCode) => void;
-  setPin: (pin: string | null) => void;
-  unlockPin: (pin: string) => boolean;
+  setPin: (pin: string | null) => Promise<void>;
+  unlockPin: (pin: string) => Promise<boolean>;
   lockWallet: () => void;
   /** WebAuthn biometric unlock for this browser (PIN stays the fallback). */
   biometric: { supported: boolean; enabled: boolean; label: string | null; busy: boolean };
@@ -196,6 +205,8 @@ export interface MizanContextValue {
   requestSettlement: (input: { groupId: string; from: string; to: string; amount: number; note: string }) => ActionResult;
   confirmSettlement: (id: string) => void;
   declineSettlement: (id: string) => void;
+  /** The sender withdraws their own pending request. */
+  cancelSettlement: (id: string) => void;
   markNotificationsRead: () => void;
   markNotificationRead: (id: string) => void;
   toast: (message: string, tone?: Toast["tone"]) => void;
@@ -203,6 +214,8 @@ export interface MizanContextValue {
   closeQuickAdd: () => void;
   setNotificationsOpen: (open: boolean) => void;
   resetDemo: () => void;
+  /** Fetches the next page of bills and audit rows. */
+  loadMore: () => Promise<void>;
   directory: DirectoryUser[];
   convert: (amount: number, from: CurrencyCode, to: CurrencyCode) => number;
   groupBalances: (groupId: string) => Record<string, number>;
@@ -226,7 +239,52 @@ function initState(): MizanState {
   };
 }
 
-const MizanContext = createContext<MizanContextValue | null>(null);
+/**
+ * One value, three contexts. A component that only shows a toast or a modal
+ * subscribes to the UI slice, so a workspace refresh no longer re-renders it.
+ */
+type DataKeys =
+  | "state"
+  | "hydrated"
+  | "locale"
+  | "dir"
+  | "cloudMode"
+  | "directory"
+  | "unreadCount"
+  | "hasMore"
+  | "groupBalances"
+  | "personalBalance"
+  | "convert";
+
+type UiKeys =
+  | "t"
+  | "toasts"
+  | "quickAdd"
+  | "notificationsOpen"
+  | "pinUnlocked"
+  | "toast"
+  | "openQuickAdd"
+  | "closeQuickAdd"
+  | "setNotificationsOpen"
+  | "authBusy"
+  | "biometric"
+  | "registerBiometric"
+  | "removeBiometric"
+  | "unlockWithBiometric"
+  | "lockWallet"
+  | "unlockPin"
+  | "setPin"
+  | "syncIssue"
+  | "retrySync"
+  | "dismissSyncIssue";
+
+export type MizanDataValue = Pick<MizanContextValue, DataKeys>;
+export type MizanUiValue = Pick<MizanContextValue, UiKeys>;
+export type MizanActionsValue = Omit<MizanContextValue, DataKeys | UiKeys>;
+
+const DataContext = createContext<MizanDataValue | null>(null);
+const UiContext = createContext<MizanUiValue | null>(null);
+const ActionsContext = createContext<MizanActionsValue | null>(null);
 
 export function MizanProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<MizanState>(initState);
@@ -240,8 +298,14 @@ export function MizanProvider({ children }: { children: ReactNode }) {
   const [biometricBusy, setBiometricBusy] = useState(false);
   const [directory, setDirectory] = useState<DirectoryUser[]>(DIRECTORY);
   const [authBusy, setAuthBusy] = useState(false);
+  const [hasMore, setHasMore] = useState({ expenses: false, audit: false });
+  const [syncIssue, setSyncIssue] = useState<{ message: string; at: number } | null>(null);
+  const limitsRef = useRef({ expenses: 60, audit: 60 });
+  const stateRef = useRef(state);
+  stateRef.current = state;
   const fxAttempted = useRef(false);
   const refreshTimer = useRef<number | null>(null);
+  const pendingSyncRef = useRef<null | (() => Promise<void>)>(null);
   const ratesRef = useRef(state.fx.rates);
   ratesRef.current = state.fx.rates;
   const cloudMode = isCloudConfigured;
@@ -255,12 +319,24 @@ export function MizanProvider({ children }: { children: ReactNode }) {
         const parsed = raw
           ? (JSON.parse(raw) as { preferences?: Preferences; pin?: string | null })
           : null;
+        const storedPin = parsed?.pin ?? null;
         setState((prev) => ({
           ...prev,
           preferences: { ...prev.preferences, ...(parsed?.preferences ?? {}) },
-          profile: { ...prev.profile, pin: parsed?.pin ?? null, pinEnabled: Boolean(parsed?.pin) },
+          profile: { ...prev.profile, pin: storedPin, pinEnabled: Boolean(storedPin) },
           session: { signedIn: false, email: null, mode: "cloud" },
         }));
+        // Builds before the hash change stored four plain digits: hash in place.
+        if (storedPin && !isHashedPin(storedPin)) {
+          void hashPin(storedPin)
+            .then((hashed) =>
+              setState((prev) => ({
+                ...prev,
+                profile: { ...prev.profile, pin: hashed, pinEnabled: true },
+              })),
+            )
+            .catch(() => undefined);
+        }
       } else {
         const raw = window.localStorage.getItem(STORAGE_KEY);
         if (raw) {
@@ -370,8 +446,9 @@ export function MizanProvider({ children }: { children: ReactNode }) {
       if (!cloudMode) return undefined;
       try {
         const api = await cloudApi();
-        const { data, directory: people } = await api.fetchWorkspace(ratesRef.current);
+        const { data, directory: people, hasMore: more } = await api.fetchWorkspace(limitsRef.current);
         setDirectory(people);
+        setHasMore(more);
         setState((prev) => ({
           ...data,
           profile: {
@@ -409,14 +486,44 @@ export function MizanProvider({ children }: { children: ReactNode }) {
         try {
           const api = await cloudApi();
           await task(api);
+          pendingSyncRef.current = null;
+          setSyncIssue(null);
           if (refresh) await refreshFromCloud(true);
         } catch (error) {
+          // The write never reached the server. Keep it for a retry and reload
+          // the server truth so the optimistic change rolls back in place.
+          pendingSyncRef.current = async () => {
+            const api = await cloudApi();
+            await task(api);
+          };
+          setSyncIssue({ message: describeError(error), at: Date.now() });
           toast(describeError(error), "warn");
+          await refreshFromCloud(true);
         }
       })();
     },
     [cloudMode, refreshFromCloud, toast],
   );
+
+  /** Replays the last failed write, then reloads the workspace. */
+  const retrySync = useCallback(() => {
+    const task = pendingSyncRef.current;
+    setSyncIssue(null);
+    if (!task) return;
+    void (async () => {
+      try {
+        await task();
+        pendingSyncRef.current = null;
+        await refreshFromCloud(true);
+      } catch (error) {
+        setSyncIssue({ message: describeError(error), at: Date.now() });
+        toast(describeError(error), "warn");
+        await refreshFromCloud(true);
+      }
+    })();
+  }, [refreshFromCloud, toast]);
+
+  const dismissSyncIssue = useCallback(() => setSyncIssue(null), []);
 
   useEffect(() => {
     if (!hydrated || !cloudMode) return;
@@ -446,6 +553,92 @@ export function MizanProvider({ children }: { children: ReactNode }) {
     };
   }, [hydrated, cloudMode, refreshFromCloud]);
 
+  /**
+   * Merges one realtime row into state. Returns false when the change touches
+   * derived server rows (bill shares, memberships), where a refresh is safer.
+   */
+  const applyRealtimeChange = useCallback(
+    (
+      change: {
+        table: string;
+        event: "INSERT" | "UPDATE" | "DELETE";
+        row: Record<string, unknown>;
+        old: Record<string, unknown>;
+      },
+      api: CloudApi,
+    ): boolean => {
+      const upsert = <T extends { id: string }>(list: T[], next: T): T[] =>
+        list.some((item) => item.id === next.id)
+          ? list.map((item) => (item.id === next.id ? next : item))
+          : [next, ...list];
+
+      if (change.table === "settlements") {
+        const id = (change.event === "DELETE" ? change.old.id : change.row.id) as string | undefined;
+        if (!id) return false;
+        setState((prev) => {
+          if (change.event === "DELETE") {
+            return { ...prev, settlements: prev.settlements.filter((row) => row.id !== id) };
+          }
+          const next = api.mapSettlementRow(
+            change.row as unknown as Parameters<CloudApi["mapSettlementRow"]>[0],
+          );
+          if (next.status === "declined") {
+            return { ...prev, settlements: prev.settlements.filter((row) => row.id !== id) };
+          }
+          return { ...prev, settlements: upsert(prev.settlements, next) };
+        });
+        return true;
+      }
+
+      if (change.table === "notifications") {
+        const id = (change.event === "DELETE" ? change.old.id : change.row.id) as string | undefined;
+        if (!id) return false;
+        setState((prev) => {
+          if (change.event === "DELETE") {
+            return { ...prev, notifications: prev.notifications.filter((row) => row.id !== id) };
+          }
+          const next = api.mapNotificationRow(
+            change.row as unknown as Parameters<CloudApi["mapNotificationRow"]>[0],
+          );
+          return { ...prev, notifications: upsert(prev.notifications, next).slice(0, 80) };
+        });
+        return true;
+      }
+
+      if (change.table === "personal_transactions") {
+        const id = (change.event === "DELETE" ? change.old.id : change.row.id) as string | undefined;
+        if (!id) return false;
+        setState((prev) => {
+          if (change.event === "DELETE") {
+            return { ...prev, personal: prev.personal.filter((row) => row.id !== id) };
+          }
+          const row = change.row as unknown as Parameters<CloudApi["mapPersonalRow"]>[0];
+          const groupName = row.group_id
+            ? prev.groups.find((group) => group.id === row.group_id)?.name
+            : undefined;
+          return { ...prev, personal: upsert(prev.personal, api.mapPersonalRow(row, groupName)) };
+        });
+        return true;
+      }
+
+      if (change.table === "audit_logs") {
+        if (change.event !== "INSERT") return true;
+        const next = api.mapAuditRow(
+          change.row as unknown as Parameters<CloudApi["mapAuditRow"]>[0],
+        );
+        setState((prev) =>
+          prev.audit.some((entry) => entry.id === next.id)
+            ? prev
+            : { ...prev, audit: [next, ...prev.audit].slice(0, 300) },
+        );
+        return true;
+      }
+
+      return false;
+    },
+    [],
+  );
+
   // Realtime keeps every member's view converged; writes stay server-authoritative.
   useEffect(() => {
     if (!cloudMode || !state.session.signedIn || state.session.mode !== "cloud") return;
@@ -454,7 +647,9 @@ export function MizanProvider({ children }: { children: ReactNode }) {
 
     void cloudApi().then((api) => {
       if (cancelled) return;
-      unsubscribe = api.subscribeToWorkspace(() => {
+      unsubscribe = api.subscribeToWorkspace((change) => {
+        if (applyRealtimeChange(change, api)) return;
+        // Bills and memberships change derived server rows: refresh instead.
         if (refreshTimer.current) return;
         refreshTimer.current = window.setTimeout(() => {
           refreshTimer.current = null;
@@ -471,13 +666,23 @@ export function MizanProvider({ children }: { children: ReactNode }) {
         refreshTimer.current = null;
       }
     };
-  }, [cloudMode, state.session.signedIn, state.session.mode, refreshFromCloud]);
+  }, [cloudMode, state.session.signedIn, state.session.mode, refreshFromCloud, applyRealtimeChange]);
 
   const convertMoney = useCallback(
     (amount: number, from: CurrencyCode, to: CurrencyCode) =>
       convert(amount, from, to, state.fx.rates),
     [state.fx.rates],
   );
+
+  /** Fetches one more page of bills and audit rows and merges it in. */
+  const loadMore = useCallback(async () => {
+    if (!cloudMode) return;
+    limitsRef.current = {
+      expenses: Math.min(500, limitsRef.current.expenses + 60),
+      audit: Math.min(500, limitsRef.current.audit + 60),
+    };
+    await refreshFromCloud(true);
+  }, [cloudMode, refreshFromCloud]);
 
   /* -------------------------------- audit utils ------------------------------- */
   const makeAudit = useCallback(
@@ -710,27 +915,53 @@ export function MizanProvider({ children }: { children: ReactNode }) {
   }, [cloudMode, refreshFromCloud, toast]);
 
   /* ------------------------------------ PIN ----------------------------------- */
-  const setPin = useCallback((pin: string | null) => {
-    setState((prev) => ({
-      ...prev,
-      profile: { ...prev.profile, pin, pinEnabled: Boolean(pin) },
-    }));
-    if (pin) {
-      setPinUnlocked(true);
+  const setPin = useCallback<MizanContextValue["setPin"]>(async (pin) => {
+    if (!pin) {
+      setState((prev) => ({
+        ...prev,
+        profile: { ...prev.profile, pin: null, pinEnabled: false },
+      }));
+      // Without the PIN fallback, biometric-only unlocking makes no sense.
+      void import("./biometrics").then((module) =>
+        module.clearBiometric(stateRef.current.profile.id),
+      );
+      setBiometricRecord(null);
       return;
     }
-    // Without the PIN fallback, biometric-only unlocking makes no sense.
-    void import("./biometrics").then((module) => module.clearBiometric(state.profile.id));
-    setBiometricRecord(null);
-  }, [state.profile.id]);
+    // Only a salted SHA-256 digest reaches localStorage, never the digits.
+    const hashed = await hashPin(pin);
+    setState((prev) => ({
+      ...prev,
+      profile: { ...prev.profile, pin: hashed, pinEnabled: true },
+    }));
+    setPinUnlocked(true);
+  }, []);
 
-  const unlockPin = useCallback(
-    (pin: string) => {
-      const matches = state.profile.pin === pin;
+  const forgotPin = useCallback<MizanContextValue["forgotPin"]>(async () => {
+    const userId = stateRef.current.profile.id;
+    // Drop the local digest first so a failed sign-out cannot keep the lock.
+    setState((prev) => ({
+      ...prev,
+      profile: { ...prev.profile, pin: null, pinEnabled: false },
+    }));
+    try {
+      const module = await import("./biometrics");
+      module.clearBiometric(userId);
+    } catch {
+      /* biometrics are optional */
+    }
+    setBiometricRecord(null);
+    setPinUnlocked(false);
+    await signOut();
+  }, [signOut]);
+
+  const unlockPin = useCallback<MizanContextValue["unlockPin"]>(
+    async (pin) => {
+      const matches = await verifyPin(pin, stateRef.current.profile.pin);
       if (matches) setPinUnlocked(true);
       return matches;
     },
-    [state.profile.pin],
+    [],
   );
 
   /* ------------------------------ biometric unlock ----------------------------- */
@@ -1777,13 +2008,41 @@ export function MizanProvider({ children }: { children: ReactNode }) {
     [cloudMode, makeAudit, refreshFromCloud, state.settlements, toast],
   );
 
+  const cancelSettlement = useCallback(
+    (id: string) => {
+      const settlement = state.settlements.find((s) => s.id === id);
+      if (!settlement || settlement.status !== "pending") return;
+      // Only the sender can withdraw their own request.
+      if (settlement.from !== state.profile.id) return;
+      setState((prev) => ({
+        ...prev,
+        settlements: prev.settlements.filter((s) => s.id !== id),
+        audit: [
+          makeAudit({
+            groupId: settlement.groupId,
+            entity: "settlement",
+            entityId: id,
+            action: "settlement.cancelled",
+            actorId: prev.profile.id,
+            actorName: prev.profile.name,
+            summary: `${prev.profile.name} cancelled a pending settlement of ${settlement.amount} ${settlement.currency}`,
+            before: { amount: settlement.amount, currency: settlement.currency },
+          }),
+          ...prev.audit,
+        ],
+      }));
+
+      syncCloud((api) => api.cancelSettlementRow(id));
+    },
+    [cloudMode, makeAudit, refreshFromCloud, state.profile.id, state.settlements, toast],
+  );
+
   /* -------------------------------- notifications ----------------------------- */
   const markNotificationsRead = useCallback(() => {
     setState((prev) => ({
       ...prev,
       notifications: prev.notifications.map((n) => ({ ...n, read: true })),
     }));
-    setPinUnlocked((v) => v);
     syncCloud((api) => api.markNotificationsReadRow(), false);
   }, [syncCloud]);
 
@@ -1914,71 +2173,192 @@ export function MizanProvider({ children }: { children: ReactNode }) {
     [state.notifications],
   );
 
-  const value: MizanContextValue = {
-    state,
-    hydrated,
-    locale,
-    dir,
-    t,
-    toasts,
-    quickAdd,
-    notificationsOpen,
-    pinUnlocked,
-    unreadCount,
-    signIn,
-    signUp,
-    signOut,
-    authBusy,
-    cloudMode,
-    completeOnboarding,
-    updateProfile,
-    setLocale,
-    setTheme,
-    setNotificationsEnabled,
-    setBaseCurrency,
-    setPin,
-    unlockPin,
-    lockWallet,
-    biometric: {
+  const biometric = useMemo(
+    () => ({
       supported: biometricSupported,
       enabled: Boolean(biometricRecord),
       label: biometricRecord?.label ?? null,
       busy: biometricBusy,
-    },
-    registerBiometric,
-    removeBiometric,
-    unlockWithBiometric,
-    deleteAccount,
-    addPersonalTxn,
-    addExpense,
-    updateExpense,
-    createGroup,
-    joinGroup,
-    inviteMember,
-    setMemberStatus,
-    removeMember,
-    setReceiptPolicy,
-    setPublicBalances,
-    updateGroupDetails,
-    setMemberRole,
-    deleteGroup,
-    requestSettlement,
-    confirmSettlement,
-    declineSettlement,
-    markNotificationsRead,
-    markNotificationRead,
-    toast,
-    openQuickAdd: (preset) => setQuickAdd(preset ?? { tab: "expense" }),
-    closeQuickAdd: () => setQuickAdd(null),
-    setNotificationsOpen,
-    resetDemo,
-    directory,
-    convert: convertMoney,
-    groupBalances,
-    personalBalance,
-  };
+    }),
+    [biometricSupported, biometricRecord, biometricBusy],
+  );
 
-  return <MizanContext.Provider value={value}>{children}</MizanContext.Provider>;
+  const openQuickAdd = useCallback((preset?: QuickAddPreset) => {
+    setQuickAdd(preset ?? { tab: "expense" });
+  }, []);
+
+  const closeQuickAdd = useCallback(() => setQuickAdd(null), []);
+
+  // Each slice gets its own memoized value, so a data refresh cannot re-render
+  // a component that only listens for toasts, modals or the PIN gate.
+  const dataValue = useMemo<MizanDataValue>(
+    () => ({
+      state,
+      hydrated,
+      locale,
+      dir,
+      cloudMode,
+      directory,
+      unreadCount,
+      hasMore,
+      groupBalances,
+      personalBalance,
+      convert: convertMoney,
+    }),
+    [
+      state,
+      hydrated,
+      locale,
+      dir,
+      cloudMode,
+      directory,
+      unreadCount,
+      hasMore,
+      groupBalances,
+      personalBalance,
+      convertMoney,
+    ],
+  );
+
+  const uiValue = useMemo<MizanUiValue>(
+    () => ({
+      t,
+      toasts,
+      quickAdd,
+      notificationsOpen,
+      pinUnlocked,
+      toast,
+      openQuickAdd,
+      closeQuickAdd,
+      setNotificationsOpen,
+      authBusy,
+      biometric,
+      registerBiometric,
+      removeBiometric,
+      unlockWithBiometric,
+      lockWallet,
+      unlockPin,
+      setPin,
+      syncIssue,
+      retrySync,
+      dismissSyncIssue,
+    }),
+    [
+      t,
+      toasts,
+      quickAdd,
+      notificationsOpen,
+      pinUnlocked,
+      toast,
+      openQuickAdd,
+      closeQuickAdd,
+      authBusy,
+      biometric,
+      registerBiometric,
+      removeBiometric,
+      unlockWithBiometric,
+      lockWallet,
+      unlockPin,
+      setPin,
+      syncIssue,
+      retrySync,
+      dismissSyncIssue,
+    ],
+  );
+
+  const latestActions = useMemo<MizanActionsValue>(
+    () => ({
+      signIn,
+      signUp,
+      signOut,
+      forgotPin,
+      completeOnboarding,
+      updateProfile,
+      setLocale,
+      setTheme,
+      setNotificationsEnabled,
+      setBaseCurrency,
+      deleteAccount,
+      addPersonalTxn,
+      addExpense,
+      updateExpense,
+      createGroup,
+      joinGroup,
+      inviteMember,
+      setMemberStatus,
+      removeMember,
+      setReceiptPolicy,
+      setPublicBalances,
+      updateGroupDetails,
+      setMemberRole,
+      deleteGroup,
+      requestSettlement,
+      confirmSettlement,
+      declineSettlement,
+      cancelSettlement,
+      markNotificationsRead,
+      markNotificationRead,
+      resetDemo,
+      loadMore,
+    }),
+    [
+      signIn,
+      signUp,
+      signOut,
+      forgotPin,
+      completeOnboarding,
+      updateProfile,
+      setLocale,
+      setTheme,
+      setNotificationsEnabled,
+      setBaseCurrency,
+      deleteAccount,
+      addPersonalTxn,
+      addExpense,
+      updateExpense,
+      createGroup,
+      joinGroup,
+      inviteMember,
+      setMemberStatus,
+      removeMember,
+      setReceiptPolicy,
+      setPublicBalances,
+      updateGroupDetails,
+      setMemberRole,
+      deleteGroup,
+      requestSettlement,
+      confirmSettlement,
+      declineSettlement,
+      cancelSettlement,
+      markNotificationsRead,
+      markNotificationRead,
+      resetDemo,
+      loadMore,
+    ],
+  );
+
+  // Actions always read the newest callbacks, but their identities never change.
+  // A workspace refresh therefore cannot re-render an action-only component.
+  const actionsRef = useRef<MizanActionsValue | null>(null);
+  actionsRef.current = latestActions;
+  const actionsValue = useMemo<MizanActionsValue>(() => {
+    const read = (key: string) =>
+      (...args: unknown[]) =>
+        (actionsRef.current as unknown as Record<string, (...a: unknown[]) => unknown>)[key](
+          ...args,
+        );
+    const stable: Record<string, unknown> = {};
+    for (const key of Object.keys(latestActions)) stable[key] = read(key);
+    return stable as unknown as MizanActionsValue;
+  }, []);
+
+  return (
+    <DataContext.Provider value={dataValue}>
+      <UiContext.Provider value={uiValue}>
+        <ActionsContext.Provider value={actionsValue}>{children}</ActionsContext.Provider>
+      </UiContext.Provider>
+    </DataContext.Provider>
+  );
 }
 
 /** Personal-wallet mirror for the payer's own share of a shared bill. */
@@ -2009,15 +2389,46 @@ function buildPersonalMirror(
   };
 }
 
-export function useMizan(): MizanContextValue {
-  const ctx = useContext(MizanContext);
-  if (!ctx) throw new Error("useMizan must be used inside <MizanProvider>");
+/** Narrow hook: the workspace data a page renders. */
+export function useMizanData(): MizanDataValue {
+  const ctx = useContext(DataContext);
+  if (!ctx) throw new Error("useMizanData must be used inside <MizanProvider>");
   return ctx;
+}
+
+/** Narrow hook: local UI state (toasts, modals, PIN gate, language). */
+export function useMizanUi(): MizanUiValue {
+  const ctx = useContext(UiContext);
+  if (!ctx) throw new Error("useMizanUi must be used inside <MizanProvider>");
+  return ctx;
+}
+
+/** Narrow hook: the write actions. Stable between data refreshes. */
+export function useMizanActions(): MizanActionsValue {
+  const ctx = useContext(ActionsContext);
+  if (!ctx) throw new Error("useMizanActions must be used inside <MizanProvider>");
+  return ctx;
+}
+
+/**
+ * Convenience hook for pages that read data and call actions. Prefer the three
+ * narrow hooks in small components so a refresh does not re-render them.
+ */
+export function useMizan(): MizanContextValue {
+  const data = useContext(DataContext);
+  const ui = useContext(UiContext);
+  const actions = useContext(ActionsContext);
+  const combined = useMemo(
+    () => (data && ui && actions ? { ...data, ...ui, ...actions } : null),
+    [data, ui, actions],
+  );
+  if (!combined) throw new Error("useMizan must be used inside <MizanProvider>");
+  return combined;
 }
 
 /** Convenience wrapper for pages that need the budget list. */
 export function useBudgets(): Budget[] {
-  const { state } = useMizan();
+  const { state } = useMizanData();
   return state.budgets;
 }
 

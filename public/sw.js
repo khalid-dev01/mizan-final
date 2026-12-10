@@ -1,24 +1,50 @@
 /* MIZAN service worker — external web push for the installed mobile app.
- * It caches nothing, so a new deploy never serves stale HTML.
+ * HTML is never cached: a new deploy must not serve a stale login screen.
+ * The only precached file is the offline fallback page.
  * Push payload: { title, body, url, icon, tag, locale, dir, actions, data }
  */
 
 const FALLBACK_URL = "/activity";
 const ICON = "/icons/icon-192.png";
+const OFFLINE_URL = "/offline.html";
+const OFFLINE_CACHE = "mizan-offline-v1";
 
-self.addEventListener("install", () => {
-  self.skipWaiting();
+self.addEventListener("install", (event) => {
+  event.waitUntil(
+    (async () => {
+      const cache = await caches.open(OFFLINE_CACHE);
+      // A missing offline page must not fail the whole install.
+      await cache.add(new Request(OFFLINE_URL, { cache: "reload" })).catch(() => undefined);
+      await self.skipWaiting();
+    })(),
+  );
 });
 
 self.addEventListener("activate", (event) => {
-  event.waitUntil(self.clients.claim());
+  event.waitUntil(
+    (async () => {
+      const keys = await caches.keys();
+      await Promise.all(keys.filter((key) => key !== OFFLINE_CACHE).map((key) => caches.delete(key)));
+      await self.clients.claim();
+    })(),
+  );
 });
 
-// Never serve a cached login screen (or anything else): always hit the network.
+// Navigations always try the network first. Only a failed request falls back
+// to the precached offline page, so app HTML stays uncached.
 self.addEventListener("fetch", (event) => {
-  if (event.request.mode === "navigate") {
-    event.respondWith(fetch(event.request));
-  }
+  if (event.request.mode !== "navigate") return;
+  event.respondWith(
+    (async () => {
+      try {
+        return await fetch(event.request);
+      } catch (error) {
+        const cache = await caches.open(OFFLINE_CACHE);
+        const fallback = await cache.match(OFFLINE_URL);
+        return fallback || new Response("Offline", { status: 503, headers: { "content-type": "text/plain" } });
+      }
+    })(),
+  );
 });
 
 self.addEventListener("push", (event) => {

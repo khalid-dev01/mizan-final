@@ -3,7 +3,7 @@
 import { AnimatePresence, motion } from "framer-motion";
 import { ChevronDown, Download, FileSpreadsheet, FileText } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { useMizan } from "@/lib/store";
+import { useMizanUi } from "@/lib/store";
 import { cn } from "@/lib/utils";
 
 export function ExportMenu({
@@ -17,7 +17,7 @@ export function ExportMenu({
   label?: string;
   compact?: boolean;
 }) {
-  const { t } = useMizan();
+  const { t } = useMizanUi();
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const container = useRef<HTMLDivElement>(null);

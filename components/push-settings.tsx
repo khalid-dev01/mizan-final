@@ -14,7 +14,7 @@ import {
   subscriptionPayload,
   type PushErrorCode,
 } from "@/lib/push";
-import { useMizan } from "@/lib/store";
+import { useMizanData, useMizanUi } from "@/lib/store";
 
 /**
  * Settings card for external Web Push.
@@ -24,7 +24,8 @@ import { useMizan } from "@/lib/store";
  * public.push_subscriptions (cloud mode only).
  */
 export function PushSettings() {
-  const { t, locale, cloudMode, toast, state } = useMizan();
+  const { state, cloudMode, locale } = useMizanData();
+  const { t, toast } = useMizanUi();
   const profileId = state.profile.id;
   const [supported, setSupported] = useState<boolean | null>(null);
   const [enabled, setEnabled] = useState(false);

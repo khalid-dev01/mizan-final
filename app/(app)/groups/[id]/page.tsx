@@ -29,6 +29,7 @@ import { useParams, useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
 import { GroupExpenseForm } from "@/components/expense-form";
 import { ExportMenu } from "@/components/export-menu";
+import { GroupAlertsCard } from "@/components/groups/group-alerts-card";
 import { GroupSettingsDialog, InviteCode } from "@/components/groups/group-dialogs";
 import { AnimatedMoney } from "@/components/ui/motion";
 import {
@@ -63,10 +64,13 @@ export default function GroupPage() {
     toast,
     confirmSettlement,
     declineSettlement,
+    cancelSettlement,
     setMemberStatus,
     removeMember,
     setReceiptPolicy,
     setPublicBalances,
+    hasMore,
+    loadMore,
   } = useMizan();
   const me = state.profile;
   const rawId = (params as { id?: string | string[] } | null)?.id;
@@ -336,7 +340,21 @@ export default function GroupPage() {
                   {formatMoney(settlement.amount, group.currency, locale)}
                 </span>
               </p>
-              <span className="text-[9px] uppercase tracking-wide text-faint">{timeAgo(settlement.createdAt, locale)}</span>
+              <div className="flex items-center gap-2">
+                <span className="text-[9px] uppercase tracking-wide text-faint">
+                  {timeAgo(settlement.createdAt, locale)}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    cancelSettlement(settlement.id);
+                    toast(t("toast.settlementCancelled"), "warn");
+                  }}
+                  className="btn-quiet px-2.5 py-1.5 text-[10px] text-muted"
+                >
+                  {t("settle.cancel")}
+                </button>
+              </div>
             </div>
           ))}
         </div>
@@ -793,6 +811,8 @@ export default function GroupPage() {
           </section>
 
           <div className="space-y-3.5 xl:col-span-5">
+            <GroupAlertsCard groupId={group.id} isAdmin={isAdmin} />
+
             {isAdmin && (
               <section className="card p-5">
                 <h2 className="font-display text-[13px] font-semibold text-ink">{t("group.addMember")}</h2>
@@ -908,6 +928,17 @@ export default function GroupPage() {
                   <AuditRow key={entry.id} entry={entry} currency={group.currency} />
                 ))}
               </ol>
+            )}
+            {hasMore.audit && (
+              <div className="border-t border-line/10 px-5 py-3">
+                <button
+                  type="button"
+                  onClick={() => void loadMore()}
+                  className="btn-ghost w-full py-2 text-[11px]"
+                >
+                  {t("common.loadMore")}
+                </button>
+              </div>
             )}
           </section>
 
@@ -1193,6 +1224,7 @@ function AuditRow({ entry, currency }: { entry: AuditEntry; currency: CurrencyCo
     "settlement.requested": t("group.audit.requested"),
     "settlement.confirmed": t("group.audit.confirmed"),
     "settlement.declined": t("group.audit.declined"),
+    "settlement.cancelled": t("group.audit.cancelled"),
     "member.paused": t("group.audit.paused"),
     "member.resumed": t("group.audit.resumed"),
     "member.added": t("group.audit.added"),

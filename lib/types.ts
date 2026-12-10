@@ -178,6 +178,7 @@ export type AuditAction =
   | "settlement.requested"
   | "settlement.confirmed"
   | "settlement.declined"
+  | "settlement.cancelled"
   | "member.paused"
   | "member.resumed"
   | "member.added"

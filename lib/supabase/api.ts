@@ -103,10 +103,10 @@ interface ExpenseRow {
   created_by: string;
   edited_at: string | null;
   edit_count: number;
-  expense_shares: ShareRow[];
+  expense_shares: ShareRow[] | null;
 }
 
-interface SettlementRow {
+export interface SettlementRow {
   id: string;
   group_id: string;
   from_user: string;
@@ -119,7 +119,7 @@ interface SettlementRow {
   confirmed_at: string | null;
 }
 
-interface PersonalRow {
+export interface PersonalRow {
   id: string;
   type: "income" | "expense";
   amount: number | string;
@@ -139,7 +139,7 @@ interface BudgetRow {
   monthly_limit: number | string;
 }
 
-interface NotificationRow {
+export interface NotificationRow {
   id: string;
   kind: string;
   title: string;
@@ -149,7 +149,7 @@ interface NotificationRow {
   group_id: string | null;
 }
 
-interface AuditRow {
+export interface AuditRow {
   id: string;
   group_id: string;
   entity: AuditEntity;
@@ -229,70 +229,68 @@ export function onAuthChange(handler: (signedIn: boolean) => void): () => void {
 
 /* -------------------------------- workspace ------------------------------- */
 
-async function fetchProfile(client: SupabaseClient): Promise<ProfileRow> {
-  const { data, error } = await client.rpc("my_profile");
-  if (error) fail(error, "Could not load your profile");
-  const row = (Array.isArray(data) ? data[0] : data) as ProfileRow | undefined;
-  if (!row) throw new CloudError("Your profile has no preferences yet — finish onboarding.");
-  return row;
+export const WORKSPACE_PAGE_SIZE = 60;
+
+export interface WorkspaceLimits {
+  expenses: number;
+  audit: number;
 }
 
-async function signedReceipts(paths: string[]): Promise<Record<string, string>> {
-  if (paths.length === 0) return {};
-  const { data, error } = await supabase()
-    .storage.from(RECEIPTS_BUCKET)
-    .createSignedUrls(paths, 60 * 60);
-  if (error) return {};
-  const map: Record<string, string> = {};
-  for (const item of data ?? []) {
-    if (item.path && item.signedUrl) map[item.path] = item.signedUrl;
+export const DEFAULT_LIMITS: WorkspaceLimits = {
+  expenses: WORKSPACE_PAGE_SIZE,
+  audit: WORKSPACE_PAGE_SIZE,
+};
+
+export interface WorkspaceResult {
+  data: MizanData;
+  directory: DirectoryUser[];
+  /** Older rows exist on the server; `loadWorkspace(limits + page)` fetches them. */
+  hasMore: { expenses: boolean; audit: boolean };
+}
+
+/** Signed receipt links are reused across refreshes until they near expiry. */
+const RECEIPT_URL_TTL_MS = 55 * 60 * 1000;
+const RECEIPT_BATCH = 100;
+const receiptUrlCache = new Map<string, { url: string; expiresAt: number }>();
+
+/** Clears the in-memory receipt cache (sign-out / account switch). */
+export function clearReceiptCache(): void {
+  receiptUrlCache.clear();
+}
+
+export async function signedReceipts(paths: string[]): Promise<Record<string, string>> {
+  const unique = Array.from(new Set(paths.filter((path): path is string => Boolean(path))));
+  if (unique.length === 0) return {};
+
+  const now = Date.now();
+  const urls: Record<string, string> = {};
+  const stale: string[] = [];
+  for (const path of unique) {
+    const cached = receiptUrlCache.get(path);
+    if (cached && cached.expiresAt > now + 60_000) urls[path] = cached.url;
+    else stale.push(path);
   }
-  return map;
+
+  for (let index = 0; index < stale.length; index += RECEIPT_BATCH) {
+    const batch = stale.slice(index, index + RECEIPT_BATCH);
+    const { data, error } = await supabase()
+      .storage.from(RECEIPTS_BUCKET)
+      .createSignedUrls(batch, 60 * 60);
+    if (error) continue;
+    for (const item of data ?? []) {
+      if (!item.path || !item.signedUrl) continue;
+      urls[item.path] = item.signedUrl;
+      receiptUrlCache.set(item.path, { url: item.signedUrl, expiresAt: now + RECEIPT_URL_TTL_MS });
+    }
+  }
+
+  return urls;
 }
 
-export async function fetchWorkspace(
-  rates: Record<string, number> = {},
-): Promise<{ data: MizanData; directory: DirectoryUser[] }> {
-  const client = supabase();
-  const session = await currentUser();
-  if (!session) throw new CloudError("Sign in to load your workspace.");
+/* ------------------------------ row → app model ---------------------------- */
 
-  const [profile, groupsRes, expensesRes, settlementsRes, personalRes, budgetsRes, notesRes, auditRes, directoryRes] =
-    await Promise.all([
-      fetchProfile(client),
-      client
-        .from("groups")
-        .select(
-          "id,name,description,emoji,currency,receipt_policy,public_balances,invite_code,created_at," +
-            "group_members(user_id,role,status,joined_at,profiles(username,display_name,avatar_url,avatar_tone))",
-        )
-        .order("created_at", { ascending: true }),
-      client
-        .from("expenses")
-        .select(
-          "id,group_id,title,description,category,amount,currency,paid_by,participants,rounding_delta," +
-            "receipt_path,receipt_name,deduct_personal,expense_date,created_at,created_by,edited_at,edit_count," +
-            "expense_shares(user_id,amount)",
-        )
-        .order("expense_date", { ascending: false }),
-      client.from("settlements").select("*").order("created_at", { ascending: false }),
-      client.from("personal_transactions").select("*").order("txn_date", { ascending: false }),
-      client.from("budgets").select("category,monthly_limit"),
-      client.from("notifications").select("*").order("created_at", { ascending: false }).limit(60),
-      client.from("audit_logs").select("*").order("created_at", { ascending: false }).limit(150),
-      client.rpc("search_profiles", { p_query: "" }),
-    ]);
-
-  if (groupsRes.error) fail(groupsRes.error, "Could not load spaces");
-  if (expensesRes.error) fail(expensesRes.error, "Could not load bills");
-  if (settlementsRes.error) fail(settlementsRes.error, "Could not load settlements");
-  if (personalRes.error) fail(personalRes.error, "Could not load your wallet");
-  if (budgetsRes.error) fail(budgetsRes.error, "Could not load budgets");
-  if (notesRes.error) fail(notesRes.error, "Could not load notifications");
-  if (auditRes.error) fail(auditRes.error, "Could not load the audit trail");
-
-  const groupRows = (groupsRes.data ?? []) as unknown as GroupRow[];
-  const groups: Group[] = groupRows.map((row) => ({
+function mapGroupRow(row: GroupRow): Group {
+  return {
     id: row.id,
     name: row.name,
     description: row.description,
@@ -312,15 +310,11 @@ export async function fetchWorkspace(
       avatarTone: member.profiles?.avatar_tone ?? "jade",
       joinedAt: member.joined_at,
     })),
-  }));
+  };
+}
 
-  const groupName = new Map(groups.map((group) => [group.id, group.name]));
-  const expenseRows = (expensesRes.data ?? []) as unknown as ExpenseRow[];
-  const receipts = await signedReceipts(
-    expenseRows.map((row) => row.receipt_path).filter((path): path is string => Boolean(path)),
-  );
-
-  const expenses: Expense[] = expenseRows.map((row) => ({
+function mapExpenseRow(row: ExpenseRow, receiptUrl: string | null): Expense {
+  return {
     id: row.id,
     groupId: row.group_id,
     title: row.title,
@@ -338,63 +332,61 @@ export async function fetchWorkspace(
     date: noon(row.expense_date),
     createdAt: row.created_at,
     receiptName: row.receipt_name,
-    receiptUrl: row.receipt_path ? receipts[row.receipt_path] ?? null : null,
+    receiptUrl,
     receiptPath: row.receipt_path,
     createdBy: row.created_by,
     editedAt: row.edited_at,
     editCount: row.edit_count ?? 0,
     deductPersonal: row.deduct_personal,
-  }));
+  };
+}
 
-  const settlements: Settlement[] = ((settlementsRes.data ?? []) as unknown as SettlementRow[])
-    .filter((row) => row.status !== "declined")
-    .map((row) => ({
-      id: row.id,
-      groupId: row.group_id,
-      from: row.from_user,
-      to: row.to_user,
-      amount: num(row.amount),
-      currency: row.currency,
-      status: row.status,
-      note: row.note,
-      createdAt: row.created_at,
-      confirmedAt: row.confirmed_at,
-    }));
+export function mapSettlementRow(row: SettlementRow): Settlement {
+  return {
+    id: row.id,
+    groupId: row.group_id,
+    from: row.from_user,
+    to: row.to_user,
+    amount: num(row.amount),
+    currency: row.currency,
+    status: row.status,
+    note: row.note,
+    createdAt: row.created_at,
+    confirmedAt: row.confirmed_at,
+  };
+}
 
-  const personal: PersonalTxn[] = ((personalRes.data ?? []) as unknown as PersonalRow[]).map((row) => ({
+export function mapPersonalRow(row: PersonalRow, groupName?: string): PersonalTxn {
+  return {
     id: row.id,
     type: row.type,
     amount: num(row.amount),
     currency: row.currency,
-    // Wallets are isolated per currency; keep the stored base amount as-is.
     baseAmount: num(row.base_amount),
     category: row.category,
     note: row.note,
     date: noon(row.txn_date),
     source: row.source,
     groupId: row.group_id ?? undefined,
-    groupName: row.group_id ? groupName.get(row.group_id) : undefined,
+    groupName: row.group_id ? groupName : undefined,
     groupExpenseId: row.group_expense_id ?? undefined,
-  }));
+  };
+}
 
-  const budgets: Budget[] = ((budgetsRes.data ?? []) as unknown as BudgetRow[]).map((row) => ({
-    category: row.category,
-    limit: num(row.monthly_limit),
-  }));
+export function mapNotificationRow(row: NotificationRow): AppNotification {
+  return {
+    id: row.id,
+    kind: (row.kind as NotificationKind) ?? "system",
+    title: row.title,
+    body: row.body,
+    at: row.created_at,
+    read: Boolean(row.read_at),
+    groupId: row.group_id ?? undefined,
+  };
+}
 
-  const notifications: AppNotification[] = ((notesRes.data ?? []) as unknown as NotificationRow[]).map(
-    (row) => ({
-      id: row.id,
-      kind: (row.kind as NotificationKind) ?? "system",
-      title: row.title,
-      body: row.body,
-      at: row.created_at,
-      read: Boolean(row.read_at),
-      groupId: row.group_id ?? undefined,
-    }),
-  );
-
-  const audit: AuditEntry[] = ((auditRes.data ?? []) as unknown as AuditRow[]).map((row) => ({
+export function mapAuditRow(row: AuditRow): AuditEntry {
+  return {
     id: row.id,
     groupId: row.group_id,
     entity: row.entity,
@@ -406,30 +398,76 @@ export async function fetchWorkspace(
     summary: row.summary,
     before: jsonText(row.before_state),
     after: jsonText(row.after_state),
+  };
+}
+
+interface WorkspacePayload {
+  profile: ProfileRow | null;
+  groups: GroupRow[] | null;
+  expenses: ExpenseRow[] | null;
+  settlements: SettlementRow[] | null;
+  personal: PersonalRow[] | null;
+  budgets: BudgetRow[] | null;
+  notifications: NotificationRow[] | null;
+  audit: AuditRow[] | null;
+  directory: Array<{
+    id: string;
+    username: string;
+    display_name: string;
+    avatar_tone: string;
+    base_currency: CurrencyCode | null;
+  }> | null;
+  has_more?: { expenses?: boolean; audit?: boolean } | null;
+}
+
+async function assembleWorkspace(
+  payload: WorkspacePayload,
+  email: string | null,
+): Promise<WorkspaceResult> {
+  const profile = payload.profile;
+  if (!profile) throw new CloudError("Your profile has no preferences yet — finish onboarding.");
+
+  const groups = (payload.groups ?? []).map(mapGroupRow);
+  const groupName = new Map(groups.map((group) => [group.id, group.name]));
+
+  const expenseRows = payload.expenses ?? [];
+  const receipts = await signedReceipts(
+    expenseRows.map((row) => row.receipt_path).filter((path): path is string => Boolean(path)),
+  );
+  const expenses = expenseRows.map((row) =>
+    mapExpenseRow(row, row.receipt_path ? receipts[row.receipt_path] ?? null : null),
+  );
+
+  const settlements = (payload.settlements ?? [])
+    .filter((row) => row.status !== "declined")
+    .map(mapSettlementRow);
+
+  const personal = (payload.personal ?? []).map((row) =>
+    mapPersonalRow(row, row.group_id ? groupName.get(row.group_id) : undefined),
+  );
+
+  const budgets: Budget[] = (payload.budgets ?? []).map((row) => ({
+    category: row.category,
+    limit: num(row.monthly_limit),
   }));
 
-  const directory: DirectoryUser[] = (directoryRes.data ?? []).map(
-    (row: {
-      id: string;
-      username: string;
-      display_name: string;
-      avatar_tone: string;
-      base_currency: CurrencyCode | null;
-    }) => ({
-      id: row.id,
-      name: row.display_name,
-      username: row.username,
-      avatarTone: row.avatar_tone ?? "jade",
-      baseCurrency: row.base_currency ?? "EGP",
-      hint: `@${row.username}`,
-    }),
-  );
+  const notifications = (payload.notifications ?? []).map(mapNotificationRow);
+  const audit = (payload.audit ?? []).map(mapAuditRow);
+
+  const directory: DirectoryUser[] = (payload.directory ?? []).map((row) => ({
+    id: row.id,
+    name: row.display_name,
+    username: row.username,
+    avatarTone: row.avatar_tone ?? "jade",
+    baseCurrency: row.base_currency ?? "EGP",
+    hint: `@${row.username}`,
+  }));
 
   const profileOut: Profile = {
     id: profile.id,
     name: profile.display_name,
     username: profile.username,
-    email: session.email ?? "",
+    email: profile.email ?? email ?? "",
     avatarUrl: profile.avatar_url,
     avatarTone: profile.avatar_tone,
     baseCurrency: profile.base_currency,
@@ -442,7 +480,106 @@ export async function fetchWorkspace(
   return {
     data: { profile: profileOut, groups, expenses, settlements, audit, personal, budgets, notifications },
     directory,
+    hasMore: {
+      expenses: Boolean(payload.has_more?.expenses),
+      audit: Boolean(payload.has_more?.audit),
+    },
   };
+}
+
+/** Fallback for projects that have not run `supabase/p0_migrations.sql` yet. */
+async function fetchWorkspaceLegacy(
+  client: SupabaseClient,
+  email: string | null,
+  limits: WorkspaceLimits,
+): Promise<WorkspaceResult> {
+  const profileRes = await client.rpc("my_profile");
+  if (profileRes.error) fail(profileRes.error, "Could not load your profile");
+  const profile = (Array.isArray(profileRes.data) ? profileRes.data[0] : profileRes.data) as
+    | ProfileRow
+    | undefined;
+  if (!profile) throw new CloudError("Your profile has no preferences yet — finish onboarding.");
+
+  const [groupsRes, expensesRes, settlementsRes, personalRes, budgetsRes, notesRes, auditRes, directoryRes] =
+    await Promise.all([
+      client
+        .from("groups")
+        .select(
+          "id,name,description,emoji,currency,receipt_policy,public_balances,invite_code,created_at," +
+            "group_members(user_id,role,status,joined_at,profiles(username,display_name,avatar_url,avatar_tone))",
+        )
+        .order("created_at", { ascending: true }),
+      client
+        .from("expenses")
+        .select(
+          "id,group_id,title,description,category,amount,currency,paid_by,participants,rounding_delta," +
+            "receipt_path,receipt_name,deduct_personal,expense_date,created_at,created_by,edited_at,edit_count," +
+            "expense_shares(user_id,amount)",
+        )
+        .order("expense_date", { ascending: false })
+        .limit(limits.expenses),
+      client.from("settlements").select("*").order("created_at", { ascending: false }).limit(200),
+      client.from("personal_transactions").select("*").order("txn_date", { ascending: false }).limit(200),
+      client.from("budgets").select("category,monthly_limit"),
+      client.from("notifications").select("*").order("created_at", { ascending: false }).limit(60),
+      client.from("audit_logs").select("*").order("created_at", { ascending: false }).limit(limits.audit),
+      client.rpc("search_profiles", { p_query: "" }),
+    ]);
+
+  if (groupsRes.error) fail(groupsRes.error, "Could not load spaces");
+  if (expensesRes.error) fail(expensesRes.error, "Could not load bills");
+  if (settlementsRes.error) fail(settlementsRes.error, "Could not load settlements");
+  if (personalRes.error) fail(personalRes.error, "Could not load your wallet");
+  if (budgetsRes.error) fail(budgetsRes.error, "Could not load budgets");
+  if (notesRes.error) fail(notesRes.error, "Could not load notifications");
+  if (auditRes.error) fail(auditRes.error, "Could not load the audit trail");
+
+  return assembleWorkspace(
+    {
+      profile,
+      groups: (groupsRes.data ?? []) as unknown as GroupRow[],
+      expenses: (expensesRes.data ?? []) as unknown as ExpenseRow[],
+      settlements: (settlementsRes.data ?? []) as unknown as SettlementRow[],
+      personal: (personalRes.data ?? []) as unknown as PersonalRow[],
+      budgets: (budgetsRes.data ?? []) as unknown as BudgetRow[],
+      notifications: (notesRes.data ?? []) as unknown as NotificationRow[],
+      audit: (auditRes.data ?? []) as unknown as AuditRow[],
+      directory: (directoryRes.data ?? []) as WorkspacePayload["directory"],
+      has_more: null,
+    },
+    email,
+  );
+}
+
+/**
+ * Loads the whole workspace in one request. `get_workspace` returns profile,
+ * spaces, bills (bounded), settlements, wallet, budgets, notifications, the
+ * audit trail and the people directory inside a single JSON payload, so a
+ * cloud sign-in no longer makes nine round trips.
+ */
+export async function fetchWorkspace(
+  limits: WorkspaceLimits = DEFAULT_LIMITS,
+): Promise<WorkspaceResult> {
+  const client = supabase();
+  const session = await currentUser();
+  if (!session) throw new CloudError("Sign in to load your workspace.");
+
+  const bounded: WorkspaceLimits = {
+    expenses: Math.min(500, Math.max(1, Math.trunc(limits.expenses))),
+    audit: Math.min(500, Math.max(1, Math.trunc(limits.audit))),
+  };
+
+  const { data, error } = await client.rpc("get_workspace", {
+    p_expense_limit: bounded.expenses,
+    p_audit_limit: bounded.audit,
+  });
+
+  if (!error && data) {
+    return assembleWorkspace(data as WorkspacePayload, session.email);
+  }
+
+  // The RPC is missing (migration not applied): fall back to the old queries.
+  return fetchWorkspaceLegacy(client, session.email, bounded);
 }
 
 /* --------------------------------- writes --------------------------------- */
@@ -520,6 +657,7 @@ export async function uploadReceipt(file: File, groupId: string, expenseId: stri
     .storage.from(RECEIPTS_BUCKET)
     .upload(path, file, { upsert: true, contentType: file.type || undefined });
   if (error) fail(error, "Could not upload the receipt");
+  receiptUrlCache.delete(path);
   return path;
 }
 
@@ -731,6 +869,12 @@ export async function declineSettlementRow(id: string): Promise<void> {
   if (error) fail(error, "Could not decline the settlement");
 }
 
+/** The sender withdraws a pending request; the row is kept in the audit trail. */
+export async function cancelSettlementRow(id: string): Promise<void> {
+  const { error } = await supabase().from("settlements").update({ status: "declined" }).eq("id", id);
+  if (error) fail(error, "Could not cancel the settlement request");
+}
+
 export async function markNotificationsReadRow(): Promise<void> {
   const me = await currentUser();
   if (!me) return;
@@ -787,17 +931,49 @@ export async function removePushSubscription(endpoint: string): Promise<void> {
 
 /* -------------------------------- realtime -------------------------------- */
 
-export function subscribeToWorkspace(onChange: () => void): () => void {
+const REALTIME_TABLES = [
+  "expenses",
+  "settlements",
+  "group_members",
+  "notifications",
+  "audit_logs",
+  "personal_transactions",
+] as const;
+
+export type RealtimeTable = (typeof REALTIME_TABLES)[number];
+
+export interface RealtimeChange {
+  table: RealtimeTable;
+  event: "INSERT" | "UPDATE" | "DELETE";
+  row: Record<string, unknown>;
+  old: Record<string, unknown>;
+}
+
+/**
+ * Emits the changed row so the store can patch its state in place. Bills and
+ * memberships recompute shares on the server, so those two still trigger a
+ * targeted refresh; everything else is merged without a round trip.
+ */
+export function subscribeToWorkspace(onChange: (change: RealtimeChange) => void): () => void {
   const client = supabase();
-  const channel = client
-    .channel("mizan-workspace")
-    .on("postgres_changes", { event: "*", schema: "public", table: "expenses" }, onChange)
-    .on("postgres_changes", { event: "*", schema: "public", table: "settlements" }, onChange)
-    .on("postgres_changes", { event: "*", schema: "public", table: "group_members" }, onChange)
-    .on("postgres_changes", { event: "*", schema: "public", table: "notifications" }, onChange)
-    .on("postgres_changes", { event: "*", schema: "public", table: "audit_logs" }, onChange)
-    .on("postgres_changes", { event: "*", schema: "public", table: "personal_transactions" }, onChange)
-    .subscribe();
+  let channel = client.channel("mizan-workspace");
+
+  for (const table of REALTIME_TABLES) {
+    channel = channel.on(
+      "postgres_changes",
+      { event: "*", schema: "public", table },
+      (payload: { eventType: "INSERT" | "UPDATE" | "DELETE"; new: unknown; old: unknown }) => {
+        onChange({
+          table,
+          event: payload.eventType,
+          row: (payload.new ?? {}) as Record<string, unknown>,
+          old: (payload.old ?? {}) as Record<string, unknown>,
+        });
+      },
+    );
+  }
+
+  channel.subscribe();
 
   return () => {
     void client.removeChannel(channel);

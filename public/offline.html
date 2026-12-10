@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en" dir="ltr">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#06090e" />
+    <title>MIZAN · Offline</title>
+    <link rel="icon" href="/icons/icon-192.png" />
+    <style>
+      :root { color-scheme: dark; }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        min-height: 100dvh;
+        display: grid;
+        place-items: center;
+        padding: 24px;
+        background: radial-gradient(60% 45% at 50% -5%, rgba(45, 212, 191, 0.14), transparent 70%), #06090e;
+        color: #e6edf3;
+        font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+      }
+      main {
+        width: 100%;
+        max-width: 320px;
+        text-align: center;
+      }
+      .mark {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 52px;
+        height: 52px;
+        border-radius: 16px;
+        border: 1px solid rgba(45, 212, 191, 0.3);
+        background: rgba(45, 212, 191, 0.1);
+        color: #5eead4;
+        font-size: 13px;
+        font-weight: 700;
+        letter-spacing: 0.12em;
+      }
+      h1 { margin: 20px 0 6px; font-size: 19px; font-weight: 600; letter-spacing: -0.02em; }
+      p { margin: 0; font-size: 12px; line-height: 1.7; color: #8b9bb0; }
+      button {
+        margin-top: 22px;
+        width: 100%;
+        padding: 12px 16px;
+        border: 0;
+        border-radius: 14px;
+        background: #2dd4bf;
+        color: #04211d;
+        font-size: 13px;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      button:active { transform: scale(0.985); }
+      [dir="rtl"] body { font-family: "Segoe UI", Tahoma, sans-serif; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <span class="mark">MZN</span>
+      <h1 id="title">You are offline</h1>
+      <p id="body">MIZAN needs a connection to load your spaces. Your saved data is safe.</p>
+      <button type="button" onclick="location.reload()" id="retry">Try again</button>
+    </main>
+    <script>
+      // Mirror the app's bilingual surface without loading any bundle.
+      try {
+        var arabic = (navigator.language || "").toLowerCase().indexOf("ar") === 0;
+        if (arabic) {
+          document.documentElement.lang = "ar";
+          document.documentElement.dir = "rtl";
+          document.getElementById("title").textContent = "أنت غير متصل";
+          document.getElementById("body").textContent = "تحتاج MIZAN إلى اتصال لتحميل مساحاتك. بياناتك المحفوظة آمنة.";
+          document.getElementById("retry").textContent = "إعادة المحاولة";
+        }
+      } catch (error) {}
+    </script>
+  </body>
+</html>

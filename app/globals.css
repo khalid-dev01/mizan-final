@@ -13,7 +13,7 @@
   --sunken: 8 12 18;
   --ink: 233 238 246;
   --muted: 143 155 172;
-  --faint: 96 107 123;
+  --faint: 138 149 165;
   --line: 255 255 255;
   --brand: 47 227 168;
   --brand-soft: 23 66 56;
@@ -27,14 +27,14 @@
   --line-strong-alpha: 0.14;
   --glass-alpha: 0.55;
   --grid-alpha: 0.045;
-  --font-latin: "Plus Jakarta Sans", "Inter", ui-sans-serif, system-ui, sans-serif;
-  --font-display: "Plus Jakarta Sans", "Inter", ui-sans-serif, system-ui, sans-serif;
-  --font-arabic: "IBM Plex Sans Arabic", "Cairo", ui-sans-serif, sans-serif;
+  --font-latin: var(--font-jakarta), ui-sans-serif, system-ui, sans-serif;
+  --font-display: var(--font-jakarta), ui-sans-serif, system-ui, sans-serif;
+  --font-arabic: var(--font-plex-arabic), ui-sans-serif, sans-serif;
   color-scheme: dark;
 }
 
 html[lang="ar"] {
-  --font-display: "Cairo", "IBM Plex Sans Arabic", sans-serif;
+  --font-display: var(--font-plex-arabic), ui-sans-serif, sans-serif;
 }
 
 html.light {
@@ -44,7 +44,7 @@ html.light {
   --sunken: 238 241 245;
   --ink: 12 20 32;
   --muted: 88 100 118;
-  --faint: 130 141 156;
+  --faint: 100 112 128;
   --line: 14 23 38;
   --brand: 5 150 105;
   --brand-soft: 209 250 229;
@@ -96,20 +96,6 @@ html.light body::before {
   background:
     radial-gradient(780px 420px at 10% -10%, rgb(var(--brand) / 0.16), transparent 62%),
     radial-gradient(620px 380px at 95% 0%, rgb(var(--violet) / 0.12), transparent 58%);
-}
-
-body::after {
-  content: "";
-  position: fixed;
-  inset: 0;
-  pointer-events: none;
-  z-index: 0;
-  background-image:
-    linear-gradient(to right, rgb(var(--line) / var(--grid-alpha)) 1px, transparent 1px),
-    linear-gradient(to bottom, rgb(var(--line) / var(--grid-alpha)) 1px, transparent 1px);
-  background-size: 56px 56px;
-  mask-image: radial-gradient(ellipse 90% 60% at 50% 0%, black, transparent 78%);
-  -webkit-mask-image: radial-gradient(ellipse 90% 60% at 50% 0%, black, transparent 78%);
 }
 
 ::selection {
@@ -250,4 +236,80 @@ html[lang="ar"] .tabular-nums {
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
   }
+}
+
+/* ------------------------------------------------------------------
+   Mobile budget: no backdrop blur on cards, no extra layers, and every
+   control reaches the 44px touch target.
+   ------------------------------------------------------------------ */
+@media (max-width: 768px) {
+  .card,
+  .card-raised {
+    background-color: rgb(var(--surface) / 0.94);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+
+  button,
+  [role="button"],
+  .btn,
+  input,
+  select,
+  textarea {
+    min-height: 44px;
+  }
+
+  button:not(.absolute),
+  [role="button"],
+  .btn {
+    min-width: 44px;
+  }
+
+  .chip {
+    min-height: 32px;
+  }
+
+  nav a,
+  header a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+  }
+}
+
+/* Mobile app header: one compact row. The status-bar inset is capped so a
+   large Android notch or PWA standalone mode cannot double the top padding.
+   Content stays about 60px tall, with 44px touch targets inside. */
+.mobile-header {
+  padding-top: calc(0.5rem + min(env(safe-area-inset-top, 0px), 24px));
+  padding-bottom: 0.5rem;
+}
+
+.skip-link {
+  position: absolute;
+  inset-inline-start: 0.75rem;
+  top: -4rem;
+  z-index: 200;
+  border-radius: 999px;
+  background: rgb(var(--brand));
+  color: rgb(var(--brand-ink));
+  padding: 0.6rem 1rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+  transition: top 0.2s ease;
+}
+
+.skip-link:focus {
+  top: 0.75rem;
+}
+
+@keyframes skeleton-pulse {
+  0%, 100% { opacity: 0.45; }
+  50% { opacity: 0.9; }
+}
+
+.skeleton {
+  border-radius: 1rem;
+  background: rgb(var(--line) / 0.08);
+  animation: skeleton-pulse 1.6s ease-in-out infinite;
 }

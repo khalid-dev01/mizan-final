@@ -54,6 +54,7 @@ export const dict = {
   "common.day": { en: "day", ar: "يوم" },
   "common.days": { en: "days", ar: "أيام" },
   "common.loading": { en: "Loading", ar: "جارٍ التحميل" },
+  "common.loadMore": { en: "Load older activity", ar: "تحميل سجل أقدم" },
 
   /* ---------------- navigation ---------------- */
   "nav.overview": { en: "Overview", ar: "نظرة عامة" },
@@ -107,6 +108,51 @@ export const dict = {
   "auth.trustPrivate": { en: "Private by default", ar: "خاص افتراضياً" },
   "auth.trustAudit": { en: "Immutable audit trail", ar: "سجل تدقيق ثابت" },
   "auth.signedInAs": { en: "Signed in as {email}", ar: "مسجّل الدخول باسم {email}" },
+  "auth.forgot": { en: "Forgot password?", ar: "نسيت كلمة المرور؟" },
+  "auth.forgotSending": { en: "Sending…", ar: "جارٍ الإرسال…" },
+  "auth.forgotSent": {
+    en: "Check your email for the reset link. It may take a minute.",
+    ar: "تحقق من بريدك للحصول على رابط إعادة التعيين. قد يستغرق دقيقة.",
+  },
+  "auth.forgotFailed": {
+    en: "We could not send the reset link. Try again.",
+    ar: "لم نتمكن من إرسال رابط إعادة التعيين. حاول مجدداً.",
+  },
+  "auth.forgotUnavailable": {
+    en: "Password reset needs a connected Supabase project.",
+    ar: "إعادة تعيين كلمة المرور تحتاج اتصال مشروع Supabase.",
+  },
+
+  /* ---------------- password reset ---------------- */
+  "reset.title": { en: "Set a new password", ar: "عيّن كلمة مرور جديدة" },
+  "reset.sub": {
+    en: "Choose a new password for your account, then continue into MIZAN.",
+    ar: "اختر كلمة مرور جديدة لحسابك ثم تابع إلى ميزان.",
+  },
+  "reset.newPassword": { en: "New password", ar: "كلمة المرور الجديدة" },
+  "reset.confirmPassword": { en: "Confirm password", ar: "تأكيد كلمة المرور" },
+  "reset.save": { en: "Save password", ar: "حفظ كلمة المرور" },
+  "reset.saving": { en: "Saving…", ar: "جارٍ الحفظ…" },
+  "reset.success": {
+    en: "Password updated. Opening your workspace…",
+    ar: "تم تحديث كلمة المرور. نفتح مساحتك…",
+  },
+  "reset.mismatch": { en: "The two passwords do not match.", ar: "كلمتا المرور غير متطابقتين." },
+  "reset.short": { en: "Use at least 8 characters.", ar: "استخدم ٨ أحرف على الأقل." },
+  "reset.failed": {
+    en: "The password was not saved. Open the email link again.",
+    ar: "لم تُحفظ كلمة المرور. افتح رابط البريد مجدداً.",
+  },
+  "reset.noSession": {
+    en: "This link is not valid any more, or it was already used.",
+    ar: "هذا الرابط غير صالح الآن أو تم استخدامه من قبل.",
+  },
+  "reset.noSessionHint": {
+    en: "Request a new reset link from the sign-in screen.",
+    ar: "اطلب رابط إعادة تعيين جديداً من شاشة الدخول.",
+  },
+  "reset.checking": { en: "Checking your link…", ar: "جارٍ التحقق من رابطك…" },
+  "reset.back": { en: "Back to sign in", ar: "العودة لتسجيل الدخول" },
 
   /* ---------------- onboarding ---------------- */
   "ob.step": { en: "Step {n} of 2", ar: "الخطوة {n} من ٢" },
@@ -312,6 +358,7 @@ export const dict = {
   "group.audit.requested": { en: "marked a settlement as paid", ar: "سجّل تسوية كمدفوعة" },
   "group.audit.confirmed": { en: "confirmed receipt", ar: "أكّد الاستلام" },
   "group.audit.declined": { en: "declined a settlement", ar: "رفض تسوية" },
+  "group.audit.cancelled": { en: "cancelled a settlement request", ar: "ألغى طلب تسوية" },
   "group.audit.paused": { en: "marked a member away", ar: "حدّد عضواً كبعيد" },
   "group.audit.resumed": { en: "marked a member active", ar: "أعاد عضواً نشطاً" },
   "group.audit.added": { en: "added a member", ar: "أضاف عضواً" },
@@ -365,6 +412,52 @@ export const dict = {
   "group.roleBadgeAdmin": { en: "Admin", ar: "مدير" },
   "group.roleBadgeMember": { en: "Member", ar: "عضو" },
 
+  /* ---------------- group alerts & reminders ---------------- */
+  "group.alertsTitle": { en: "Alerts & reminders", ar: "التنبيهات والتذكيرات" },
+  "group.alertsSub": {
+    en: "Monthly reminders pushed to every member.",
+    ar: "تذكيرات شهرية تُرسل إلى كل الأعضاء.",
+  },
+  "group.alertsMaster": { en: "Space alerts", ar: "تنبيهات المساحة" },
+  "group.alertsMasterHint": {
+    en: "When this is off, no alert is sent to any member.",
+    ar: "عند الإغلاق لا يُرسل أي تنبيه إلى الأعضاء.",
+  },
+  "group.alertsAdminOnly": {
+    en: "Only an admin can change this switch.",
+    ar: "المدير وحده يمكنه تغيير هذا المفتاح.",
+  },
+  "group.alertsEmpty": { en: "No alerts yet.", ar: "لا توجد تنبيهات بعد." },
+  "group.alertsDay": { en: "Day {n} of each month", ar: "اليوم {n} من كل شهر" },
+  "group.alertsDelete": { en: "Delete alert", ar: "حذف التنبيه" },
+  "group.alertsTitleLabel": { en: "Alert title", ar: "عنوان التنبيه" },
+  "group.alertsTitlePlaceholder": { en: "e.g. Rent due", ar: "مثال: دفع الإيجار" },
+  "group.alertsTitleRequired": { en: "Enter an alert title.", ar: "أدخل عنوان التنبيه." },
+  "group.alertsDayLabel": { en: "Day of month", ar: "يوم الشهر" },
+  "group.alertsAdd": { en: "Add alert", ar: "إضافة تنبيه" },
+  "group.alertsSaved": { en: "Alert saved.", ar: "تم حفظ التنبيه." },
+  "group.alertsDeleted": { en: "Alert deleted.", ar: "تم حذف التنبيه." },
+  "group.alertsSaveFailed": {
+    en: "The alert was not saved. Try again.",
+    ar: "لم يُحفظ التنبيه. حاول مرة أخرى.",
+  },
+  "group.alertsToggleFailed": {
+    en: "The change was not saved. Try again.",
+    ar: "لم يُحفظ التغيير. حاول مرة أخرى.",
+  },
+  "group.alertsDeleteFailed": {
+    en: "The alert was not deleted. Try again.",
+    ar: "لم يُحذف التنبيه. حاول مرة أخرى.",
+  },
+  "group.alertsLimit": {
+    en: "Each space can keep {n} alerts at most.",
+    ar: "يمكن لكل مساحة حفظ {n} تنبيهات كحد أقصى.",
+  },
+  "group.alertsNoCloud": {
+    en: "Alerts need a connected Supabase project.",
+    ar: "التنبيهات تحتاج اتصال مشروع Supabase.",
+  },
+
   /* ---------------- expense form ---------------- */
   "form.addTitle": { en: "Log an expense", ar: "تسجيل مصروف" },
   "form.editTitle": { en: "Edit expense", ar: "تعديل المصروف" },
@@ -411,6 +504,7 @@ export const dict = {
   "settle.confirm": { en: "Confirm receipt", ar: "تأكيد الاستلام" },
   "settle.decline": { en: "Not received", ar: "لم أستلم" },
   "settle.awaiting": { en: "Awaiting confirmation", ar: "بانتظار التأكيد" },
+  "settle.cancel": { en: "Cancel request", ar: "إلغاء الطلب" },
   "settle.confirmed": { en: "Confirmed", ar: "مؤكدة" },
   "settle.insufficient": { en: "Amount exceeds what is due.", ar: "المبلغ يتجاوز المستحق." },
 
@@ -425,6 +519,15 @@ export const dict = {
   "pin.orPin": { en: "or use your PIN", ar: "أو استخدم رمز PIN" },
   "pin.deviceNote": { en: "App-wide lock · this device only", ar: "قفل التطبيق كله · على هذا الجهاز فقط" },
   "pin.signOut": { en: "Sign out instead", ar: "تسجيل الخروج بدلاً من ذلك" },
+  "pin.forgot": { en: "Forgot PIN?", ar: "نسيت رمز PIN؟" },
+  "pin.forgotTitle": { en: "Reset the device PIN", ar: "إعادة تعيين رمز PIN" },
+  "pin.forgotBody": {
+    en: "This signs you out and clears the PIN saved on this device. Sign in again with your email and password, then set a new PIN.",
+    ar: "سيؤدي هذا إلى تسجيل خروجك ومسح رمز PIN المحفوظ على هذا الجهاز. سجّل الدخول مجدداً بالبريد وكلمة المرور ثم عيّن رمزاً جديداً.",
+  },
+  "pin.forgotConfirm": { en: "Sign out & reset PIN", ar: "تسجيل الخروج ومسح الرمز" },
+  "pin.forgotFailed": { en: "Could not reset the PIN. Try again.", ar: "لم نتمكن من إعادة تعيين الرمز. حاول مجدداً." },
+  "pin.resetDone": { en: "PIN cleared. Sign in again to set a new one.", ar: "تم مسح الرمز. سجّل الدخول مجدداً لتعيين رمز جديد." },
   "pin.setTitle": { en: "Create an app PIN", ar: "أنشئ رمز PIN للتطبيق" },
   "pin.setSub": { en: "Four digits. Locks all of MIZAN on this device.", ar: "أربعة أرقام. يقفل كل ميزان على هذا الجهاز." },
   "pin.confirmTitle": { en: "Confirm your PIN", ar: "أكّد رمز PIN" },
@@ -443,6 +546,24 @@ export const dict = {
   "activity.unread": { en: "{n} unread", ar: "{n} غير مقروء" },
   "notif.empty": { en: "No notifications yet.", ar: "لا توجد إشعارات بعد." },
   "notif.viewAll": { en: "View all activity", ar: "عرض كل النشاط" },
+  "notif.expenseCreated": { en: "{name} added a bill", ar: "{name} أضاف فاتورة" },
+  "notif.expenseEdited": { en: "{name} edited a bill", ar: "{name} عدّل فاتورة" },
+  "notif.settlementRequested": { en: "{name} marked a settlement as paid", ar: "{name} سجّل تسوية كمدفوعة" },
+  "notif.settlementConfirmed": { en: "Settlement confirmed", ar: "تم تأكيد التسوية" },
+  "notif.memberPaused": { en: "{name} was paused", ar: "تم إيقاف {name}" },
+  "notif.memberAdded": { en: "{name} joined a space", ar: "{name} انضم إلى مساحة" },
+  "notif.system": { en: "MIZAN", ar: "ميزان" },
+  "notif.body.requested": { en: "Open the space to confirm receipt.", ar: "افتح المساحة لتأكيد الاستلام." },
+  "notif.body.confirmed": { en: "{name} confirmed the payment — the ledger is clear.", ar: "{name} أكّد الدفع — الدفتر صافٍ." },
+  "notif.body.generic": { en: "Open the space for details.", ar: "افتح المساحة للتفاصيل." },
+  "sync.notSaved": { en: "Not saved — retry", ar: "لم يُحفظ — أعد المحاولة" },
+  "sync.retry": { en: "Retry", ar: "إعادة المحاولة" },
+  "sync.dismiss": { en: "Dismiss", ar: "إخفاء" },
+  "sync.offline": { en: "You are offline. Changes wait until the connection returns.", ar: "أنت غير متصل. تنتظر التغييرات عودة الاتصال." },
+  "a11y.skip": { en: "Skip to content", ar: "تخطَّ إلى المحتوى" },
+  "a11y.loading": { en: "Loading your workspace", ar: "جارٍ تحميل مساحتك" },
+  "a11y.errorTitle": { en: "Something went wrong", ar: "حدث خطأ ما" },
+  "a11y.errorBody": { en: "The page could not load. Try again.", ar: "لم تُحمّل الصفحة. أعد المحاولة." },
 
   /* ---------------- settings ---------------- */
   "settings.title": { en: "Settings", ar: "الإعدادات" },
@@ -557,6 +678,7 @@ export const dict = {
   "toast.settlementRequested": { en: "Settlement sent for confirmation", ar: "أُرسلت التسوية للتأكيد" },
   "toast.settlementConfirmed": { en: "Settlement confirmed — ledger cleared", ar: "تم تأكيد التسوية — صُفّي الدفتر" },
   "toast.settlementDeclined": { en: "Settlement declined", ar: "تم رفض التسوية" },
+  "toast.settlementCancelled": { en: "Settlement request cancelled", ar: "تم إلغاء طلب التسوية" },
   "toast.memberPaused": { en: "Member marked away", ar: "تم تحديد العضو كبعيد" },
   "toast.memberResumed": { en: "Member is active again", ar: "عاد العضو نشطاً" },
   "toast.memberRemoved": { en: "Member removed", ar: "تمت إزالة العضو" },

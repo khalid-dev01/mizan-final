@@ -5,13 +5,14 @@ import { ArrowDownLeft, ArrowUpRight, Plus, Users } from "lucide-react";
 import { useEffect, useState } from "react";
 import { GroupExpenseForm, PersonalTxnForm } from "@/components/expense-form";
 import { Modal } from "@/components/ui/primitives";
-import { useMizan } from "@/lib/store";
+import { useMizanData, useMizanUi } from "@/lib/store";
 import { cn } from "@/lib/utils";
 
 type Tab = "expense" | "income" | "group";
 
 export function QuickAdd() {
-  const { quickAdd, closeQuickAdd, state, t } = useMizan();
+  const { state } = useMizanData();
+  const { quickAdd, closeQuickAdd, t } = useMizanUi();
   const [tab, setTab] = useState<Tab>("expense");
 
   const myGroups = state.groups.filter((group) =>

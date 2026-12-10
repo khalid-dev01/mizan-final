@@ -15,7 +15,8 @@ import { useRouter } from "next/navigation";
 import { useEffect } from "react";
 import { IconButton } from "@/components/ui/primitives";
 import { timeAgo } from "@/lib/format";
-import { useMizan } from "@/lib/store";
+import { notificationText } from "@/lib/notification-text";
+import { useMizanActions, useMizanData, useMizanUi } from "@/lib/store";
 import type { NotificationKind } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -29,8 +30,11 @@ const ICONS: Record<NotificationKind, typeof Bell> = {
   system: Bell,
 };
 
+
 export function NotificationsDrawer() {
-  const { notificationsOpen, setNotificationsOpen, state, t, locale, dir, markNotificationsRead } = useMizan();
+  const { state, locale, dir } = useMizanData();
+  const { notificationsOpen, setNotificationsOpen, t } = useMizanUi();
+  const { markNotificationsRead } = useMizanActions();
   const router = useRouter();
 
   useEffect(() => {
@@ -100,6 +104,11 @@ export function NotificationsDrawer() {
                 <ul className="divide-hair">
                   {state.notifications.slice(0, 14).map((notification) => {
                     const Icon = ICONS[notification.kind] ?? Bell;
+                    const { title, body } = notificationText(
+                      notification.kind,
+                      notification.actorName,
+                      t,
+                    );
                     return (
                       <li key={notification.id}>
                         <button
@@ -125,14 +134,14 @@ export function NotificationsDrawer() {
                           <span className="min-w-0 flex-1">
                             <span className="flex items-start justify-between gap-2">
                               <span className="text-[12px] font-medium leading-snug text-ink">
-                                {notification.title}
+                                {title}
                               </span>
                               {!notification.read && (
                                 <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-brand" />
                               )}
                             </span>
                             <span className="mt-0.5 block text-[10.5px] leading-relaxed text-muted">
-                              {notification.body}
+                              {body}
                             </span>
                             <span className="mt-1 block text-[9.5px] uppercase tracking-wide text-faint">
                               {timeAgo(notification.at, locale)}

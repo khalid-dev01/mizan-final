@@ -7,6 +7,9 @@ import {
   ChevronLeft,
   ChevronRight,
   LayoutGrid,
+  RefreshCw,
+  WifiOff,
+  X,
   Moon,
   PanelLeftClose,
   PanelLeftOpen,
@@ -24,25 +27,29 @@ import { NotificationsDrawer } from "@/components/notifications-drawer";
 import { QuickAdd } from "@/components/quick-add";
 import { Avatar, Badge, IconButton } from "@/components/ui/primitives";
 import { formatMoney } from "@/lib/format";
-import { useMizan } from "@/lib/store";
+import { useMizanActions, useMizanData, useMizanUi } from "@/lib/store";
 import { cn } from "@/lib/utils";
 
 export function AppShell({ children }: { children: ReactNode }) {
   const router = useRouter();
   const pathname = usePathname();
-  const {
-    state,
-    hydrated,
-    t,
-    locale,
-    setLocale,
-    setTheme,
-    unreadCount,
-    openQuickAdd,
-    setNotificationsOpen,
-    groupBalances,
-  } = useMizan();
+  const { state, hydrated, locale, unreadCount, groupBalances } = useMizanData();
+  const { t, openQuickAdd, setNotificationsOpen, syncIssue, retrySync, dismissSyncIssue } =
+    useMizanUi();
+  const { setLocale, setTheme } = useMizanActions();
   const [collapsed, setCollapsed] = useState(false);
+  const [online, setOnline] = useState(true);
+
+  useEffect(() => {
+    const sync = () => setOnline(navigator.onLine);
+    sync();
+    window.addEventListener("online", sync);
+    window.addEventListener("offline", sync);
+    return () => {
+      window.removeEventListener("online", sync);
+      window.removeEventListener("offline", sync);
+    };
+  }, []);
 
   const me = state.profile;
   const myGroups = useMemo(
@@ -81,6 +88,9 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   return (
     <div className="relative z-10 min-h-dvh">
+      <a href="#main-content" className="skip-link">
+        {t("a11y.skip")}
+      </a>
       {/* --------------------------------- sidebar -------------------------------- */}
       <aside
         className={cn(
@@ -262,14 +272,14 @@ export function AppShell({ children }: { children: ReactNode }) {
       {/* --------------------------------- content -------------------------------- */}
       <div className={cn("transition-[margin] duration-300", collapsed ? "lg:ms-[86px]" : "lg:ms-[268px]")}>
         {/* mobile header */}
-        <header className="sticky top-0 z-30 flex items-center justify-between border-b border-line/10 bg-canvas/80 px-4 py-3 backdrop-blur-xl lg:hidden">
-          <Link href="/hub" className="flex items-center gap-2">
+        <header className="mobile-header sticky top-0 z-30 flex flex-nowrap items-center justify-between gap-2 border-b border-line/10 bg-canvas/80 px-4 backdrop-blur-xl lg:hidden">
+          <Link href="/hub" className="flex min-w-0 items-center gap-2">
             <LogoMark size={28} />
-            <span className="font-display text-[12px] font-extrabold uppercase tracking-[0.3em] text-ink">
+            <span className="truncate whitespace-nowrap font-display text-[12px] font-extrabold uppercase tracking-[0.3em] text-ink">
               Mizan
             </span>
           </Link>
-          <div className="flex items-center gap-1.5">
+          <div className="flex shrink-0 items-center gap-1.5">
             <IconButton
               label={t("common.notifications")}
               onClick={() => setNotificationsOpen(true)}
@@ -341,7 +351,44 @@ export function AppShell({ children }: { children: ReactNode }) {
           </div>
         </div>
 
-        <main className="mx-auto w-full max-w-[1180px] px-4 pb-32 pt-5 sm:px-6 lg:px-8 lg:pb-14 lg:pt-7">
+        <main
+          id="main-content"
+          tabIndex={-1}
+          className="mx-auto w-full max-w-[1180px] px-4 pb-32 pt-5 focus:outline-none sm:px-6 lg:px-8 lg:pb-14 lg:pt-7"
+        >
+          {!online && (
+            <div
+              role="status"
+              className="mb-3 flex items-center gap-2 rounded-2xl border border-amber/25 bg-amber/[0.08] px-4 py-2.5 text-[11.5px] text-amber"
+            >
+              <WifiOff size={14} className="shrink-0" />
+              <span className="flex-1">{t("sync.offline")}</span>
+            </div>
+          )}
+          {syncIssue && (
+            <div
+              role="alert"
+              className="mb-3 flex flex-wrap items-center gap-2 rounded-2xl border border-rose/30 bg-rose/[0.07] px-4 py-2.5 text-[11.5px] text-rose"
+            >
+              <span className="flex-1 font-medium">{t("sync.notSaved")}</span>
+              <button
+                type="button"
+                onClick={retrySync}
+                className="inline-flex items-center gap-1.5 rounded-full border border-rose/30 px-3 py-1.5 text-[11px] font-semibold text-rose transition hover:bg-rose/10"
+              >
+                <RefreshCw size={12} />
+                {t("sync.retry")}
+              </button>
+              <button
+                type="button"
+                onClick={dismissSyncIssue}
+                aria-label={t("sync.dismiss")}
+                className="inline-flex h-7 w-7 items-center justify-center rounded-full text-rose/80 transition hover:bg-rose/10"
+              >
+                <X size={13} />
+              </button>
+            </div>
+          )}
           {children}
         </main>
       </div>

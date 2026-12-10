@@ -73,10 +73,22 @@ export async function GET(request: Request) {
     .eq("is_active", true);
   if (error) return respond(500, { error: error.message });
 
+  // Master switch: skip every alert of a space that turned alerts off.
+  const groupIds = [...new Set((alerts ?? []).map((alert) => alert.group_id as string))];
+  const { data: groups } = groupIds.length
+    ? await admin.from("groups").select("id,alerts_enabled").in("id", groupIds)
+    : { data: [] as { id: string; alerts_enabled: boolean }[] };
+  const offGroups = new Set(
+    ((groups ?? []) as { id: string; alerts_enabled: boolean }[])
+      .filter((group) => group.alerts_enabled === false)
+      .map((group) => group.id),
+  );
+
   let sent = 0;
   let failed = 0;
 
   for (const alert of alerts ?? []) {
+    if (offGroups.has(alert.group_id)) continue;
     const daysLeft = diffDays(alert.target_date, today);
     if (daysLeft < 0 || daysLeft > alert.notify_days_before) continue;
     if (alert.last_sent_date === today) continue;
