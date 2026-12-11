@@ -21,6 +21,8 @@ export type PushErrorCode = "unsupported" | "insecure" | "missing-key" | "denied
 export interface PushTrigger {
   groupId: string;
   kind: "expense.created" | "settlement.requested" | "settlement.confirmed";
+  entityType?: "expense" | "settlement";
+  entityId?: string;
   title?: string;
   amount?: number;
   currency?: string;

@@ -1153,9 +1153,8 @@ export function MizanProvider({ children }: { children: ReactNode }) {
         void sendGroupPush(await api.currentAccessToken(), {
           groupId: group.id,
           kind: "expense.created",
-          title: expense.title,
-          amount: expense.amount,
-          currency: expense.currency,
+          entityType: "expense",
+          entityId: id,
         });
       });
 
@@ -1884,8 +1883,8 @@ export function MizanProvider({ children }: { children: ReactNode }) {
         void sendGroupPush(await api.currentAccessToken(), {
           groupId: settlement.groupId,
           kind: "settlement.requested",
-          amount: settlement.amount,
-          currency: settlement.currency,
+          entityType: "settlement",
+          entityId: settlement.id,
           targetUserId: settlement.to,
           settlementId: settlement.id,
         });
@@ -1960,8 +1959,8 @@ export function MizanProvider({ children }: { children: ReactNode }) {
         void sendGroupPush(await api.currentAccessToken(), {
           groupId: settlement.groupId,
           kind: "settlement.confirmed",
-          amount: settlement.amount,
-          currency: settlement.currency,
+          entityType: "settlement",
+          entityId: settlement.id,
           targetUserId: settlement.from,
         });
       });

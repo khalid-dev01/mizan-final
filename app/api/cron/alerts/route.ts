@@ -1,11 +1,19 @@
 import { createClient } from "@supabase/supabase-js";
 import { NextResponse } from "next/server";
 import webpush from "web-push";
+import crypto from "node:crypto";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 const respond = (status: number, body: Record<string, unknown>) => NextResponse.json(body, { status });
+
+function safeEqual(a: string, b: string): boolean {
+  const ab = Buffer.from(a, "utf8");
+  const bb = Buffer.from(b, "utf8");
+  if (ab.length !== bb.length) return false;
+  return crypto.timingSafeEqual(ab, bb);
+}
 
 function todayUtcDate(): string {
   const now = new Date();
@@ -71,7 +79,7 @@ export async function GET(request: Request) {
   const secret = process.env.CRON_SECRET?.trim();
   const header = request.headers.get("authorization") ?? "";
   const token = header.toLowerCase().startsWith("bearer ") ? header.slice(7).trim() : "";
-  if (!secret || token !== secret) {
+  if (!secret || !token || !safeEqual(token, secret)) {
     return respond(401, { error: "Unauthorized." });
   }
 
@@ -132,7 +140,15 @@ export async function GET(request: Request) {
     }
 
     if (daysLeft > alert.notify_days_before) continue;
-    if (alert.last_sent_date === today) continue;
+
+    // Atomically claim this alert so overlapping cron runs never double-send.
+    const { data: claimed } = await admin
+      .from("group_alerts")
+      .update({ last_sent_date: today })
+      .eq("id", alert.id)
+      .or(`last_sent_date.is.null,last_sent_date.neq.${today}`)
+      .select("id");
+    if (!claimed || claimed.length === 0) continue;
 
     // Get active group members.
     const { data: members } = await admin

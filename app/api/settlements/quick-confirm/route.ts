@@ -8,6 +8,15 @@ export const dynamic = "force-dynamic";
 
 const respond = (status: number, body: Record<string, unknown>) => NextResponse.json(body, { status });
 
+const TOKEN_MAX_AGE_SECONDS = 7 * 24 * 60 * 60;
+
+function safeEqual(a: string, b: string): boolean {
+  const ab = Buffer.from(a, "utf8");
+  const bb = Buffer.from(b, "utf8");
+  if (ab.length !== bb.length) return false;
+  return crypto.timingSafeEqual(ab, bb);
+}
+
 export async function POST(request: Request) {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim();
   const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim();
@@ -34,18 +43,31 @@ export async function POST(request: Request) {
     .eq("id", settlementId)
     .maybeSingle();
   if (sErr) return respond(500, { error: sErr.message });
-  if (!settlement) return respond(404, { error: "Settlement not found." });
+  if (!settlement) return respond(403, { error: "Invalid token." });
 
-  // Verify signed token.
-  const expected = crypto.createHmac("sha256", serviceKey).update(`${settlementId}:${settlement.to_user}`).digest("hex");
-  if (token !== expected) return respond(403, { error: "Invalid token." });
+  // Verify signed token (format: <issuedAt>.<signature>).
+  const parts = token.split(".");
+  if (parts.length !== 2) return respond(403, { error: "Invalid token." });
+  const issuedAtStr = parts[0];
+  const signature = parts[1];
+  const issuedAt = Number(issuedAtStr);
+  if (!Number.isFinite(issuedAt) || issuedAt <= 0) return respond(403, { error: "Invalid token." });
+
+  const nowSeconds = Math.floor(Date.now() / 1000);
+  if (nowSeconds - issuedAt > TOKEN_MAX_AGE_SECONDS) return respond(403, { error: "Invalid token." });
+
+  const expected = crypto
+    .createHmac("sha256", serviceKey)
+    .update(`${settlementId}:${settlement.to_user}:${issuedAt}`)
+    .digest("hex");
+
+  if (!safeEqual(signature, expected)) return respond(403, { error: "Invalid token." });
 
   if (settlement.status !== "pending") {
     return respond(200, { ok: true, already: true });
   }
 
-  // Mark confirmed via a SECURITY DEFINER RPC so the service role can pass the
-  // settlements_before_write trigger (which requires auth.uid() = recipient).
+  // Mark confirmed via a SECURITY DEFINER RPC.
   const { error: rpcErr } = await admin.rpc("confirm_settlement_service", {
     p_settlement: settlementId,
     p_recipient: settlement.to_user,

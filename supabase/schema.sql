@@ -154,6 +154,8 @@ create table if not exists public.group_members (
   primary key (group_id, user_id)
 );
 
+create index if not exists idx_group_members_user_id on public.group_members (user_id);
+
 comment on column public.group_members.status is
   'Paused members keep read access to history but are excluded from new bills.';
 
@@ -168,17 +170,47 @@ create table if not exists public.group_alerts (
   day_of_month       smallint check (day_of_month between 1 and 28),
   notify_days_before integer not null default 3 check (notify_days_before between 0 and 10),
   recurrence         text not null default 'monthly' check (recurrence in ('once','weekly','monthly')),
+  schedule_type      text not null default 'monthly' check (schedule_type in ('once','weekly','monthly')),
+  due_date          date,
+  day_of_week       smallint check (day_of_week between 0 and 6),
   is_active          boolean not null default true,
   last_sent_date     date,
-  created_at         timestamptz not null default now()
+  created_at         timestamptz not null default now(),
+  constraint group_alerts_once_due_date_check check (schedule_type <> 'once' or due_date is not null)
 );
 
 create index if not exists group_alerts_group_idx on public.group_alerts (group_id);
 create index if not exists group_alerts_active_idx on public.group_alerts (is_active, target_date);
 
--- Existing projects: day_of_month and alerts_enabled, without dropping data.
+-- Existing projects: schedule columns and alerts_enabled, without dropping data.
 alter table public.group_alerts add column if not exists day_of_month smallint;
+alter table public.group_alerts add column if not exists schedule_type text;
+alter table public.group_alerts add column if not exists due_date date;
+alter table public.group_alerts add column if not exists day_of_week smallint;
+update public.group_alerts set schedule_type = recurrence::text where schedule_type is null and recurrence is not null;
+update public.group_alerts set schedule_type = 'monthly' where schedule_type is null;
+update public.group_alerts set due_date = target_date where schedule_type = 'once' and due_date is null;
+update public.group_alerts set day_of_week = extract(dow from target_date)::smallint where schedule_type = 'weekly' and day_of_week is null;
+alter table public.group_alerts alter column schedule_type set default 'monthly';
 alter table public.groups add column if not exists alerts_enabled boolean not null default true;
+
+-- 10-alert cap trigger.
+create or replace function public.group_alerts_limit()
+returns trigger
+language plpgsql
+security definer set search_path = public, pg_temp
+as $$
+begin
+  if (select count(*) from public.group_alerts where group_id = new.group_id) >= 10 then
+    raise exception 'MZN_ALERT_LIMIT' using errcode = 'P0001';
+  end if;
+  return new;
+end $$;
+
+drop trigger if exists group_alerts_limit on public.group_alerts;
+create trigger group_alerts_limit
+  before insert on public.group_alerts
+  for each row execute function public.group_alerts_limit();
 
 create table if not exists public.expenses (
   id              uuid primary key default gen_random_uuid(),
@@ -204,6 +236,25 @@ create table if not exists public.expenses (
 create index if not exists expenses_group_date_idx on public.expenses (group_id, expense_date desc);
 create index if not exists expenses_paid_by_idx on public.expenses (paid_by);
 create index if not exists expenses_created_by_idx on public.expenses (created_by);
+
+-- Abuse caps.
+create or replace function public.expenses_rate_limit()
+returns trigger
+language plpgsql
+security definer set search_path = public, pg_temp
+as $$
+begin
+  if (select count(*) from public.expenses
+        where group_id = new.group_id
+          and created_at >= current_date::timestamptz) >= 60 then
+    raise exception 'MZN_EXPENSE_DAILY_LIMIT' using errcode = 'P0001';
+  end if;
+  return new;
+end $$;
+
+drop trigger if exists expenses_rate_limit on public.expenses;
+create trigger expenses_rate_limit before insert on public.expenses
+  for each row execute function public.expenses_rate_limit();
 
 comment on column public.expenses.currency is
   'Always the space base currency; forced by expenses_before_write().';
@@ -244,6 +295,9 @@ create index if not exists settlements_pending_idx
 -- Pending receipts addressed to one member, across spaces.
 create index if not exists settlements_pending_to_idx
   on public.settlements (to_user, created_at desc) where status = 'pending';
+
+-- Hot lookup by sender.
+create index if not exists idx_settlements_from_user on public.settlements (from_user);
 
 create table if not exists public.personal_transactions (
   id               uuid primary key default gen_random_uuid(),
@@ -309,6 +363,7 @@ create table if not exists public.audit_logs (
 );
 
 create index if not exists audit_group_idx on public.audit_logs (group_id, created_at desc);
+create index if not exists idx_audit_logs_actor_id on public.audit_logs (actor_id);
 
 -- ---------------------------------------------------------------------------
 -- 3. Shared helpers
@@ -735,6 +790,23 @@ end $$;
 drop trigger if exists groups_guard on public.groups;
 create trigger groups_guard before update on public.groups
   for each row execute function public.groups_guard();
+
+-- Abuse cap: max 15 spaces per user.
+create or replace function public.groups_limit_per_user()
+returns trigger
+language plpgsql
+security definer set search_path = public, pg_temp
+as $$
+begin
+  if (select count(*) from public.groups where created_by = new.created_by) >= 15 then
+    raise exception 'MZN_SPACE_LIMIT' using errcode = 'P0001';
+  end if;
+  return new;
+end $$;
+
+drop trigger if exists groups_limit_per_user on public.groups;
+create trigger groups_limit_per_user before insert on public.groups
+  for each row execute function public.groups_limit_per_user();
 
 -- ---------------------------------------------------------------------------
 -- 7. Settlements: fixed currency, two-step confirmation, audit
@@ -1292,6 +1364,7 @@ grant update (username, display_name, avatar_url, avatar_tone, base_currency,
 
 -- groups: no client INSERT (create_space() owns that) and no DELETE.
 revoke all on public.groups from authenticated;
+revoke delete on public.groups from authenticated;
 grant select on public.groups to authenticated;
 grant update (name, description, emoji, receipt_policy, public_balances) on public.groups to authenticated;
 
@@ -1421,11 +1494,11 @@ create policy receipts_update on storage.objects
   for update to authenticated
   using (
     bucket_id = 'receipts'
-    and public.is_group_member(public.path_group_id(name))
+    and (owner = auth.uid() or public.is_group_admin(public.path_group_id(name)))
   )
   with check (
     bucket_id = 'receipts'
-    and public.is_group_member(public.path_group_id(name))
+    and (owner = auth.uid() or public.is_group_admin(public.path_group_id(name)))
   );
 
 drop policy if exists receipts_delete on storage.objects;
@@ -1433,7 +1506,7 @@ create policy receipts_delete on storage.objects
   for delete to authenticated
   using (
     bucket_id = 'receipts'
-    and public.is_group_admin(public.path_group_id(name))
+    and (owner = auth.uid() or public.is_group_admin(public.path_group_id(name)))
   );
 
 -- ---------------------------------------------------------------------------

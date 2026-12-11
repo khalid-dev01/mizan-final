@@ -1,23 +1,11 @@
 import { createClient } from "@supabase/supabase-js";
 import { NextResponse } from "next/server";
 import webpush from "web-push";
+import crypto from "node:crypto";
 import { translate, type TKey } from "@/lib/i18n";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-
-/**
- * External Web Push fan-out.
- *
- * 1. Verifies the caller's Supabase access token.
- * 2. Checks that the caller is an active member of the target space.
- * 3. Builds the notification text on the server (English or Arabic per device).
- * 4. Sends to every other active member's saved devices and drops dead
- *    subscriptions (404/410 from the push service).
- *
- * Uses the service role key: RLS only lets a user read their own rows, and the
- * push service needs every recipient's endpoint.
- */
 
 const respond = (status: number, body: Record<string, unknown>) => NextResponse.json(body, { status });
 
@@ -26,6 +14,8 @@ const KINDS = new Set(["expense.created", "settlement.requested", "settlement.co
 interface TriggerBody {
   groupId?: string;
   kind?: string;
+  entityType?: string;
+  entityId?: string;
   title?: string;
   amount?: number;
   currency?: string;
@@ -39,6 +29,23 @@ interface PushRow {
   p256dh: string;
   auth: string;
   locale: string | null;
+}
+
+// In-memory per-user rate limit (max 15 push sends per user per minute).
+const RATE_LIMIT = 15;
+const RATE_WINDOW_MS = 60_000;
+const rateBuckets = new Map<string, number[]>();
+
+function checkRateLimit(userId: string): boolean {
+  const now = Date.now();
+  const recent = (rateBuckets.get(userId) ?? []).filter((t) => now - t < RATE_WINDOW_MS);
+  if (recent.length >= RATE_LIMIT) {
+    rateBuckets.set(userId, recent);
+    return false;
+  }
+  recent.push(now);
+  rateBuckets.set(userId, recent);
+  return true;
 }
 
 export async function POST(request: Request) {
@@ -58,6 +65,13 @@ export async function POST(request: Request) {
     });
   }
 
+  // Reject oversized payloads.
+  const rawBody = await request.text().catch(() => "");
+  if (rawBody.length > 16384) {
+    return respond(413, { error: "Payload too large." });
+  }
+  const body = (JSON.parse(rawBody || "{}") as TriggerBody) ?? {};
+
   const header = request.headers.get("authorization") ?? "";
   const token = header.toLowerCase().startsWith("bearer ") ? header.slice(7).trim() : "";
   if (!token) return respond(401, { error: "Sign in again." });
@@ -69,7 +83,10 @@ export async function POST(request: Request) {
   const user = authData?.user;
   if (authError || !user) return respond(401, { error: "Your session expired. Sign in again." });
 
-  const body = (await request.json().catch(() => ({}))) as TriggerBody;
+  if (!checkRateLimit(user.id)) {
+    return respond(429, { error: "Too many push requests. Try again in a minute." });
+  }
+
   const groupId = typeof body.groupId === "string" ? body.groupId.trim() : "";
   const kind = typeof body.kind === "string" ? body.kind : "";
 
@@ -98,15 +115,116 @@ export async function POST(request: Request) {
     if (membersError) throw membersError;
     if (!group) return respond(404, { error: "That space no longer exists." });
 
+    // Resolve entity type + id, verify the record belongs to the target group.
+    const entityType =
+      body.entityType === "expense" || body.entityType === "settlement"
+        ? body.entityType
+        : kind.startsWith("expense")
+          ? "expense"
+          : "settlement";
+
+    let entityId =
+      typeof body.entityId === "string" && body.entityId.trim()
+        ? body.entityId.trim()
+        : typeof body.settlementId === "string" && body.settlementId.trim()
+          ? body.settlementId.trim()
+          : "";
+
+    // If no id given, fetch the latest verified row belonging to the group.
+    if (!entityId) {
+      if (entityType === "expense") {
+        const { data: latest } = await admin
+          .from("expenses")
+          .select("id")
+          .eq("group_id", groupId)
+          .order("created_at", { ascending: false })
+          .limit(1)
+          .maybeSingle();
+        entityId = (latest as { id?: string } | null)?.id ?? "";
+      } else {
+        const { data: latest } = await admin
+          .from("settlements")
+          .select("id")
+          .eq("group_id", groupId)
+          .order("created_at", { ascending: false })
+          .limit(1)
+          .maybeSingle();
+        entityId = (latest as { id?: string } | null)?.id ?? "";
+      }
+    }
+
+    if (!entityId || !/^[0-9a-f-]{36}$/i.test(entityId)) {
+      return respond(400, { error: "A valid entityId is required." });
+    }
+
+    let billTitle = "—";
+    let amountStr = "";
+    let currency = typeof body.currency === "string" && body.currency ? body.currency : "";
+    let actor = (me?.display_name as string | undefined) ?? "Member";
+
+    if (entityType === "expense") {
+      const { data: expense, error: expErr } = await admin
+        .from("expenses")
+        .select("id,group_id,title,amount,currency,created_by")
+        .eq("id", entityId)
+        .maybeSingle();
+      if (expErr) throw expErr;
+      if (!expense) return respond(404, { error: "Record not found." });
+      if ((expense as { group_id: string }).group_id !== groupId) {
+        return respond(404, { error: "Record not found." });
+      }
+      billTitle = (expense as { title: string }).title?.trim().slice(0, 80) || "—";
+      const amt = (expense as { amount: number | string }).amount;
+      const num = typeof amt === "number" ? amt : Number(amt);
+      if (Number.isFinite(num)) {
+        amountStr = num.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      }
+      currency = (expense as { currency: string }).currency || currency;
+      const createdBy = (expense as { created_by: string }).created_by;
+      if (createdBy) {
+        const { data: creator } = await admin.from("profiles").select("display_name").eq("id", createdBy).maybeSingle();
+        if (creator?.display_name) actor = creator.display_name as string;
+      }
+    } else {
+      const { data: settlement, error: setErr } = await admin
+        .from("settlements")
+        .select("id,group_id,amount,currency,from_user,to_user,status")
+        .eq("id", entityId)
+        .maybeSingle();
+      if (setErr) throw setErr;
+      if (!settlement) return respond(404, { error: "Record not found." });
+      if ((settlement as { group_id: string }).group_id !== groupId) {
+        return respond(404, { error: "Record not found." });
+      }
+      const amt = (settlement as { amount: number | string }).amount;
+      const num = typeof amt === "number" ? amt : Number(amt);
+      if (Number.isFinite(num)) {
+        amountStr = num.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      }
+      currency = (settlement as { currency: string }).currency || currency;
+      // For settlement.confirmed the actor is the confirming user (caller).
+      if (kind === "settlement.requested") {
+        const fromUser = (settlement as { from_user: string }).from_user;
+        if (fromUser) {
+          const { data: payer } = await admin.from("profiles").select("display_name").eq("id", fromUser).maybeSingle();
+          if (payer?.display_name) actor = payer.display_name as string;
+        }
+      } else {
+        actor = (me?.display_name as string | undefined) ?? "Member";
+      }
+    }
+
     const target =
       typeof body.targetUserId === "string" && body.targetUserId.trim()
         ? body.targetUserId.trim()
         : null;
 
     const settlementId =
-      typeof body.settlementId === "string" && body.settlementId.trim()
-        ? body.settlementId.trim()
-        : null;
+      entityType === "settlement"
+        ? entityId
+        : typeof body.settlementId === "string" && body.settlementId.trim()
+          ? body.settlementId.trim()
+          : null;
 
     const recipientIds = (memberRows ?? [])
       .filter((row: { user_id: string; status: string }) => row.status === "active")
@@ -124,16 +242,7 @@ export async function POST(request: Request) {
     const rows = (subscriptions ?? []) as PushRow[];
     if (rows.length === 0) return respond(200, { sent: 0, failed: 0, removed: 0 });
 
-    const currency =
-      typeof body.currency === "string" && body.currency ? body.currency : "";
-    const amount =
-      typeof body.amount === "number" && Number.isFinite(body.amount)
-        ? body.amount.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })
-        : "";
     const space = group.name as string;
-    const actor = (me?.display_name as string | undefined) ?? "Member";
-    const billTitle =
-      typeof body.title === "string" && body.title.trim() ? body.title.trim().slice(0, 80) : "—";
 
     const titleKey: TKey =
       kind === "expense.created"
@@ -153,20 +262,19 @@ export async function POST(request: Request) {
     const results = await Promise.allSettled(
       rows.map(async (row) => {
         const locale = row.locale === "ar" ? "ar" : "en";
-        const vars = { space, actor, title: billTitle, amount, currency };
+        const vars = { space, actor, title: billTitle, amount: amountStr, currency };
 
-        // For settlement requests, attach a confirm action + signed token so the
-        // recipient can confirm from the notification without opening the app.
         let actions: { action: string; title: string }[] = [];
         let data: Record<string, unknown> = { url: `/groups/${groupId}` };
         if (kind === "settlement.requested" && settlementId) {
-          const cryptoMod = await import("node:crypto");
-          const token = cryptoMod
+          const issuedAt = Math.floor(Date.now() / 1000);
+          const signature = crypto
             .createHmac("sha256", serviceKey)
-            .update(`${settlementId}:${row.user_id}`)
+            .update(`${settlementId}:${row.user_id}:${issuedAt}`)
             .digest("hex");
+          const quickToken = `${issuedAt}.${signature}`;
           actions = [{ action: "confirm_settlement", title: "تأكيد الاستلام / Confirm" }];
-          data = { url: `/groups/${groupId}`, settlementId, token };
+          data = { url: `/groups/${groupId}`, settlementId, token: quickToken };
         }
 
         const payload = {
@@ -186,8 +294,6 @@ export async function POST(request: Request) {
           await webpush.sendNotification(
             { endpoint: row.endpoint, keys: { p256dh: row.p256dh, auth: row.auth } },
             JSON.stringify(payload),
-            // TTL: deliver within the hour. timeout: one dead push service must
-            // not hold the whole fan-out until the platform kills the request.
             { TTL: 3600, timeout: 10000 },
           );
           return { endpoint: row.endpoint, ok: true };
