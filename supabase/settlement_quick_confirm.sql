@@ -7,15 +7,18 @@
 -- sets the request JWT claim to the recipient before updating.
 -- ============================================================================
 
-create or replace function public.confirm_settlement_service(
+drop function if exists public.confirm_settlement_service(uuid, uuid);
+create function public.confirm_settlement_service(
   p_settlement uuid,
   p_recipient uuid
 )
-returns void
+returns uuid
 language plpgsql
 security definer
 set search_path = public, pg_temp
 as $$
+declare
+  v_claimed uuid;
 begin
   if p_settlement is null or p_recipient is null then
     raise exception 'settlement and recipient are required';
@@ -26,17 +29,16 @@ begin
   perform set_config('request.jwt.claim.sub', p_recipient::text, true);
   perform set_config('request.jwt.claim.role', 'authenticated', true);
 
+  -- Atomic claim: only the first caller to move the row out of pending gets
+  -- its id back. Replays affect 0 rows and return null.
   update public.settlements
      set status = 'confirmed'
    where id = p_settlement
      and to_user = p_recipient
-     and status = 'pending';
+     and status = 'pending'
+  returning id into v_claimed;
 
-  if not found then
-    -- Already confirmed/declined or not owned by this recipient: not an error
-    -- for the background action, but surface nothing to change.
-    null;
-  end if;
+  return v_claimed;
 end $$;
 
 -- service_role needs EXECUTE; other client roles must not call this.

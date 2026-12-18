@@ -314,8 +314,14 @@ export function PinSetupModal({ open, onClose }: { open: boolean; onClose: () =>
       setSecond(next);
       if (next.length === 4) {
         if (next === first) {
-          void setPin(next).then(() => toast(t("toast.pinSaved")));
-          onClose();
+          void setPin(next)
+            .then(() => {
+              toast(t("toast.pinSaved"));
+              onClose();
+            })
+            .catch((err) =>
+              setError(err instanceof Error ? err.message : t("pin.forgotFailed")),
+            );
         } else {
           setError(t("pin.mismatch"));
           window.setTimeout(() => {
@@ -354,8 +360,14 @@ export function PinSetupModal({ open, onClose }: { open: boolean; onClose: () =>
           <button
             type="button"
             onClick={() => {
-              void setPin(null).then(() => toast(t("toast.pinRemoved"), "info"));
-              onClose();
+              void setPin(null)
+                .then(() => {
+                  toast(t("toast.pinRemoved"), "info");
+                  onClose();
+                })
+                .catch((err) =>
+                  setError(err instanceof Error ? err.message : t("pin.forgotFailed")),
+                );
             }}
             className="mt-4 text-[10.5px] font-medium text-rose/80 hover:text-rose"
           >

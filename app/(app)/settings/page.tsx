@@ -7,6 +7,7 @@ import {
   Globe2,
   Info,
   KeyRound,
+  LifeBuoy,
   LogOut,
   Monitor,
   Moon,
@@ -19,6 +20,7 @@ import {
   Upload,
   UserRound,
 } from "lucide-react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type ChangeEvent } from "react";
 import { DeleteAccountModal } from "@/components/delete-account-modal";
@@ -33,6 +35,7 @@ import {
 } from "@/components/ui/primitives";
 import { FadeIn } from "@/components/ui/motion";
 import { useMizan } from "@/lib/store";
+import { supportHref, supportLabel } from "@/lib/support";
 import { CURRENCIES, type CurrencyCode, type Locale, type ThemeMode } from "@/lib/types";
 import { cn, isValidUsername, normalizeUsername, TONES, toneClasses } from "@/lib/utils";
 
@@ -505,6 +508,39 @@ export default function SettingsPage() {
                 <span className="text-[9px] text-faint">{t("settings.signOutSub")}</span>
               </button>
             </section>
+
+            <section className="card p-5">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <h2 className="font-display text-[13px] font-semibold text-ink">
+                    {t("settings.supportTitle")}
+                  </h2>
+                  <p className="mt-1 text-[10px] leading-relaxed text-muted">
+                    {t("settings.supportSub")}
+                  </p>
+                </div>
+                <LifeBuoy size={15} className="text-faint" />
+              </div>
+              <a
+                href={supportHref()}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="mt-3 flex items-center justify-between gap-2 rounded-xl border border-line/10 bg-sunken/40 px-3 py-2.5 text-[11px] text-muted transition hover:text-ink"
+              >
+                <span className="flex items-center gap-2">
+                  <LifeBuoy size={13} /> {t("settings.supportCta")}
+                </span>
+                <span className="truncate text-[9px] text-faint">{supportLabel()}</span>
+              </a>
+              <div className="mt-3 flex items-center gap-4 border-t border-line/10 pt-2.5 text-[10px] text-faint">
+                <Link href="/privacy" className="transition hover:text-brand">
+                  {t("footer.privacy")}
+                </Link>
+                <Link href="/terms" className="transition hover:text-brand">
+                  {t("footer.terms")}
+                </Link>
+              </div>
+            </section>
           </div>
         </FadeIn>
 
@@ -546,7 +582,7 @@ export default function SettingsPage() {
               </p>
             </div>
 
-            {!cloudMode && (
+            {(!cloudMode || state.session.mode === "demo") && (
               <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-line/10 bg-sunken/30 px-3.5 py-3">
                 <div className="min-w-0">
                   <p className="text-[11px] font-semibold text-ink">{t("settings.danger")}</p>

@@ -2,10 +2,19 @@ import { createServerClient } from "@supabase/ssr";
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 
-const PUBLIC_PATHS = new Set(["/", "/login", "/reset-password"]);
+const PUBLIC_PATHS = new Set([
+  "/",
+  "/login",
+  "/reset-password",
+  "/auth/callback",
+  "/auth/update-password",
+  "/auth/error",
+  "/privacy",
+  "/terms",
+]);
 
 /** A recovery link creates a session; it must not bounce to /hub. */
-const RECOVERY_PATHS = new Set(["/reset-password"]);
+const RECOVERY_PATHS = new Set(["/reset-password", "/auth/update-password"]);
 
 const STATIC_PREFIXES = ["/_next", "/icons"] as const;
 const STATIC_FILES = new Set(["/sw.js", "/manifest.webmanifest", "/favicon.ico", "/offline.html"]);
@@ -49,10 +58,13 @@ export async function middleware(request: NextRequest) {
   if (!url || !anonKey) return response;
 
   const isPublic = PUBLIC_PATHS.has(pathname);
+  // A live-demo session is browser-only and has no Supabase cookie. The page
+  // shell guards itself client-side, so let the visitor reach the demo routes.
+  const isDemo = request.cookies.get("mizan_demo")?.value === "1";
 
   // Anonymous visitor: no auth cookie means no session. Skip the network.
   if (!hasAuthCookie(request)) {
-    if (isPublic) return response;
+    if (isPublic || isDemo) return response;
     return redirectWithCookies(response, new URL("/", request.url));
   }
 

@@ -15,6 +15,7 @@ import {
   PanelLeftOpen,
   Plus,
   Settings,
+  Sparkles,
   Sun,
   Users,
   Wallet,
@@ -26,6 +27,7 @@ import { BrandLockup, LogoMark } from "@/components/brand/logo";
 import { NotificationsDrawer } from "@/components/notifications-drawer";
 import { QuickAdd } from "@/components/quick-add";
 import { Avatar, Badge, IconButton } from "@/components/ui/primitives";
+import { AUTH_MODE_KEY, DEMO_BANNER_KEY } from "@/lib/demo";
 import { formatMoney } from "@/lib/format";
 import { useMizanActions, useMizanData, useMizanUi } from "@/lib/store";
 import { cn } from "@/lib/utils";
@@ -36,9 +38,40 @@ export function AppShell({ children }: { children: ReactNode }) {
   const { state, hydrated, locale, unreadCount, groupBalances } = useMizanData();
   const { t, openQuickAdd, setNotificationsOpen, syncIssue, retrySync, dismissSyncIssue } =
     useMizanUi();
-  const { setLocale, setTheme } = useMizanActions();
+  const { setLocale, setTheme, exitDemo } = useMizanActions();
   const [collapsed, setCollapsed] = useState(false);
   const [online, setOnline] = useState(true);
+  const [demoBannerDismissed, setDemoBannerDismissed] = useState(false);
+
+  const isDemo = state.session.signedIn && state.session.mode === "demo";
+
+  useEffect(() => {
+    try {
+      setDemoBannerDismissed(window.sessionStorage.getItem(DEMO_BANNER_KEY) === "1");
+    } catch {
+      setDemoBannerDismissed(false);
+    }
+  }, [isDemo]);
+
+  const dismissDemoBanner = () => {
+    setDemoBannerDismissed(true);
+    try {
+      window.sessionStorage.setItem(DEMO_BANNER_KEY, "1");
+    } catch {
+      /* storage unavailable */
+    }
+  };
+
+  const leaveDemoForSignup = async () => {
+    await exitDemo();
+    try {
+      window.sessionStorage.setItem(AUTH_MODE_KEY, "signup");
+      window.sessionStorage.removeItem(DEMO_BANNER_KEY);
+    } catch {
+      /* storage unavailable */
+    }
+    router.push("/");
+  };
 
   useEffect(() => {
     const sync = () => setOnline(navigator.onLine);
@@ -356,6 +389,30 @@ export function AppShell({ children }: { children: ReactNode }) {
           tabIndex={-1}
           className="mx-auto w-full max-w-[1180px] px-4 pb-32 pt-5 focus:outline-none sm:px-6 lg:px-8 lg:pb-14 lg:pt-7"
         >
+          {isDemo && !demoBannerDismissed && (
+            <div
+              role="status"
+              className="mb-3 flex flex-wrap items-center gap-2 rounded-2xl border border-brand/25 bg-brand/[0.07] px-4 py-2.5 text-[11.5px] text-brand"
+            >
+              <Sparkles size={14} className="shrink-0" />
+              <span className="min-w-0 flex-1 font-medium">{t("demo.banner")}</span>
+              <button
+                type="button"
+                onClick={() => void leaveDemoForSignup()}
+                className="rounded-full border border-brand/35 bg-brand/10 px-3 py-1.5 text-[11px] font-semibold text-brand transition hover:bg-brand/20"
+              >
+                {t("demo.createAccount")}
+              </button>
+              <button
+                type="button"
+                onClick={dismissDemoBanner}
+                aria-label={t("demo.dismiss")}
+                className="inline-flex h-7 w-7 items-center justify-center rounded-full text-brand/80 transition hover:bg-brand/10"
+              >
+                <X size={13} />
+              </button>
+            </div>
+          )}
           {!online && (
             <div
               role="status"

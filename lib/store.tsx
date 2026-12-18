@@ -15,9 +15,15 @@ import { fetchLiveRates, convert, SEED_RATES } from "./currency";
 import { computeBalances, openBalanceFor, round2, splitEqually } from "./finance";
 import { detachPushDevice, sendGroupPush } from "./push";
 import { translate, type TKey } from "./i18n";
-import { createSeedData, DIRECTORY, ME, type MizanData } from "./seed";
+import { createDemoData, createSeedData, DIRECTORY, ME, type MizanData } from "./seed";
+import {
+  DEMO_COOKIE,
+  DEMO_COOKIE_VALUE,
+  DEMO_STORAGE_KEY,
+  isCloudSessionAllowed,
+} from "./demo";
 import { isCloudConfigured } from "./supabase/config";
-import { hashPin, isHashedPin, verifyPin } from "./pin";
+import { clearPin, hashPin, verifyPin } from "./pin";
 
 type CloudApi = typeof import("./supabase/api");
 let apiPromise: Promise<CloudApi> | null = null;
@@ -153,6 +159,10 @@ export interface MizanContextValue {
   signIn: (email: string, password?: string) => Promise<AuthResult>;
   signUp: (input: { email: string; password: string; name: string; username: string }) => Promise<AuthResult>;
   signOut: () => Promise<void>;
+  /** Enters the local, zero-network demo workspace (works with or without Supabase). */
+  enterDemo: () => void;
+  /** Leaves the demo workspace, clears its local data and returns signed out. */
+  exitDemo: () => Promise<void>;
   /** Forgot PIN: clear the device PIN digest, then sign out cleanly. */
   forgotPin: () => Promise<void>;
   authBusy: boolean;
@@ -313,50 +323,52 @@ export function MizanProvider({ children }: { children: ReactNode }) {
   /* ---------------------------------- hydrate --------------------------------- */
   useEffect(() => {
     try {
-      if (cloudMode) {
-        // In cloud mode only device preferences and the device PIN live locally.
-        const raw = window.localStorage.getItem(PREFS_KEY);
-        const parsed = raw
-          ? (JSON.parse(raw) as { preferences?: Preferences; pin?: string | null })
-          : null;
-        const storedPin = parsed?.pin ?? null;
+      const restore = (raw: string | null) => {
+        if (!raw) return;
+        const parsed = JSON.parse(raw) as Partial<MizanState>;
+        if (!parsed.profile || !parsed.groups || !parsed.expenses) return;
         setState((prev) => ({
           ...prev,
-          preferences: { ...prev.preferences, ...(parsed?.preferences ?? {}) },
-          profile: { ...prev.profile, pin: storedPin, pinEnabled: Boolean(storedPin) },
-          session: { signedIn: false, email: null, mode: "cloud" },
+          ...parsed,
+          fx: { ...(parsed.fx ?? defaultFx), loading: false },
+          profile: {
+            ...prev.profile,
+            ...parsed.profile,
+            pin: cloudMode ? null : (parsed.profile?.pin ?? null),
+            pinEnabled: cloudMode ? false : Boolean(parsed.profile?.pinEnabled),
+          },
+          session: { ...prev.session, ...(parsed.session ?? {}) },
+          preferences: { ...prev.preferences, ...(parsed.preferences ?? {}) },
+          // States saved before Stage 2 have no visibility flag: default OFF.
+          groups: (parsed.groups ?? prev.groups).map((group) => ({
+            ...group,
+            publicBalances: Boolean(group.publicBalances),
+          })),
         }));
-        // Builds before the hash change stored four plain digits: hash in place.
-        if (storedPin && !isHashedPin(storedPin)) {
-          void hashPin(storedPin)
-            .then((hashed) =>
-              setState((prev) => ({
-                ...prev,
-                profile: { ...prev.profile, pin: hashed, pinEnabled: true },
-              })),
-            )
-            .catch(() => undefined);
+      };
+
+      if (cloudMode) {
+        // An active live-demo session is restored from its own local key and
+        // never calls Supabase.
+        const demoRaw = window.localStorage.getItem(DEMO_STORAGE_KEY);
+        const parsedDemo = demoRaw ? (JSON.parse(demoRaw) as Partial<MizanState>) : null;
+        if (parsedDemo?.session?.signedIn && parsedDemo.session.mode === "demo") {
+          document.cookie = `${DEMO_COOKIE}=${DEMO_COOKIE_VALUE}; path=/; max-age=604800; samesite=lax`;
+          restore(demoRaw);
+        } else {
+          // In cloud mode only device preferences live locally; the PIN hash
+          // lives in Supabase and is verified by the server routes.
+          const raw = window.localStorage.getItem(PREFS_KEY);
+          const parsed = raw ? (JSON.parse(raw) as { preferences?: Preferences }) : null;
+          setState((prev) => ({
+            ...prev,
+            preferences: { ...prev.preferences, ...(parsed?.preferences ?? {}) },
+            profile: { ...prev.profile, pin: null, pinEnabled: false },
+            session: { signedIn: false, email: null, mode: "cloud" },
+          }));
         }
       } else {
-        const raw = window.localStorage.getItem(STORAGE_KEY);
-        if (raw) {
-          const parsed = JSON.parse(raw) as Partial<MizanState>;
-          if (parsed.profile && parsed.groups && parsed.expenses) {
-            setState((prev) => ({
-              ...prev,
-              ...parsed,
-              fx: { ...(parsed.fx ?? defaultFx), loading: false },
-              profile: { ...prev.profile, ...parsed.profile },
-              session: { ...prev.session, ...(parsed.session ?? {}) },
-              preferences: { ...prev.preferences, ...(parsed.preferences ?? {}) },
-              // States saved before Stage 2 have no visibility flag: default OFF.
-              groups: (parsed.groups ?? prev.groups).map((group) => ({
-                ...group,
-                publicBalances: Boolean(group.publicBalances),
-              })),
-            }));
-          }
-        }
+        restore(window.localStorage.getItem(STORAGE_KEY));
       }
     } catch {
       /* corrupt or unavailable storage — seeded state is the fallback */
@@ -368,12 +380,12 @@ export function MizanProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!hydrated) return;
     try {
-      if (cloudMode) {
-        window.localStorage.setItem(
-          PREFS_KEY,
-          JSON.stringify({ preferences: state.preferences, pin: state.profile.pin }),
-        );
-      } else {
+      window.localStorage.setItem(PREFS_KEY, JSON.stringify({ preferences: state.preferences }));
+      if (state.session.signedIn && state.session.mode === "demo") {
+        // Live demo state stays in this browser only.
+        window.localStorage.setItem(DEMO_STORAGE_KEY, JSON.stringify(state));
+        if (!cloudMode) window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      } else if (!cloudMode) {
         window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
       }
     } catch {
@@ -443,7 +455,7 @@ export function MizanProvider({ children }: { children: ReactNode }) {
   /* ------------------------------ cloud workspace ----------------------------- */
   const refreshFromCloud = useCallback(
     async (silent = false): Promise<boolean | undefined> => {
-      if (!cloudMode) return undefined;
+      if (!isCloudSessionAllowed(cloudMode, stateRef.current.session.mode)) return undefined;
       try {
         const api = await cloudApi();
         const { data, directory: people, hasMore: more } = await api.fetchWorkspace(limitsRef.current);
@@ -453,9 +465,9 @@ export function MizanProvider({ children }: { children: ReactNode }) {
           ...data,
           profile: {
             ...data.profile,
-            // The wallet PIN is device-local and never leaves this browser.
-            pin: prev.profile.pin,
-            pinEnabled: Boolean(prev.profile.pin),
+            // The PIN hash lives in Supabase; the client only sees whether one is set.
+            pin: data.profile.pin,
+            pinEnabled: data.profile.pinEnabled,
           },
           session: { signedIn: true, email: data.profile.email, mode: "cloud" },
           preferences: prev.preferences,
@@ -481,7 +493,7 @@ export function MizanProvider({ children }: { children: ReactNode }) {
   /** Runs a cloud mutation, reloads the workspace, and surfaces failures. */
   const syncCloud = useCallback(
     (task: (api: CloudApi) => Promise<unknown>, refresh = true) => {
-      if (!cloudMode) return;
+      if (!isCloudSessionAllowed(cloudMode, stateRef.current.session.mode)) return;
       void (async () => {
         try {
           const api = await cloudApi();
@@ -526,7 +538,7 @@ export function MizanProvider({ children }: { children: ReactNode }) {
   const dismissSyncIssue = useCallback(() => setSyncIssue(null), []);
 
   useEffect(() => {
-    if (!hydrated || !cloudMode) return;
+    if (!hydrated || !cloudMode || state.session.mode === "demo") return;
     let cancelled = false;
     let unsubscribe: (() => void) | null = null;
     void (async () => {
@@ -551,7 +563,7 @@ export function MizanProvider({ children }: { children: ReactNode }) {
       cancelled = true;
       unsubscribe?.();
     };
-  }, [hydrated, cloudMode, refreshFromCloud]);
+  }, [hydrated, cloudMode, state.session.mode, refreshFromCloud]);
 
   /**
    * Merges one realtime row into state. Returns false when the change touches
@@ -676,7 +688,7 @@ export function MizanProvider({ children }: { children: ReactNode }) {
 
   /** Fetches one more page of bills and audit rows and merges it in. */
   const loadMore = useCallback(async () => {
-    if (!cloudMode) return;
+    if (!isCloudSessionAllowed(cloudMode, stateRef.current.session.mode)) return;
     limitsRef.current = {
       expenses: Math.min(500, limitsRef.current.expenses + 60),
       audit: Math.min(500, limitsRef.current.audit + 60),
@@ -733,7 +745,7 @@ export function MizanProvider({ children }: { children: ReactNode }) {
   /* ---------------------------------- session --------------------------------- */
   const signIn = useCallback<MizanContextValue["signIn"]>(
     async (email, password) => {
-      if (!cloudMode) {
+      if (!isCloudSessionAllowed(cloudMode, stateRef.current.session.mode)) {
         setState((prev) => ({
           ...prev,
           session: { signedIn: true, email: email || prev.profile.email, mode: "demo" },
@@ -764,7 +776,7 @@ export function MizanProvider({ children }: { children: ReactNode }) {
 
   const signUp = useCallback<MizanContextValue["signUp"]>(
     async (input) => {
-      if (!cloudMode) {
+      if (!isCloudSessionAllowed(cloudMode, stateRef.current.session.mode)) {
         setState((prev) => ({
           ...prev,
           profile: { ...prev.profile, name: input.name, username: input.username },
@@ -790,19 +802,29 @@ export function MizanProvider({ children }: { children: ReactNode }) {
   );
 
   const signOut = useCallback(async () => {
-    // Stop this device from receiving the old account's alerts, while the token
-    // that owns the push_subscriptions row is still valid.
-    await Promise.race([
-      detachPushDevice(),
-      new Promise<void>((resolve) => setTimeout(resolve, 4000)),
-    ]);
+    const demoSession = stateRef.current.session.mode === "demo";
+    if (!demoSession) {
+      // Stop this device from receiving the old account's alerts, while the token
+      // that owns the push_subscriptions row is still valid.
+      await Promise.race([
+        detachPushDevice(),
+        new Promise<void>((resolve) => setTimeout(resolve, 4000)),
+      ]);
 
-    if (cloudMode) {
+      if (cloudMode) {
+        try {
+          const api = await cloudApi();
+          await api.signOutCloud();
+        } catch {
+          /* the local session is cleared regardless */
+        }
+      }
+    } else {
       try {
-        const api = await cloudApi();
-        await api.signOutCloud();
+        window.localStorage.removeItem(DEMO_STORAGE_KEY);
+        document.cookie = `${DEMO_COOKIE}=; path=/; max-age=0; samesite=lax`;
       } catch {
-        /* the local session is cleared regardless */
+        /* storage unavailable */
       }
     }
     setPinUnlocked(false);
@@ -810,6 +832,44 @@ export function MizanProvider({ children }: { children: ReactNode }) {
     setState((prev) => ({
       ...prev,
       session: { signedIn: false, email: null, mode: cloudMode ? "cloud" : "demo" },
+    }));
+  }, [cloudMode]);
+
+  const enterDemo = useCallback(() => {
+    const demo = createDemoData();
+    try {
+      document.cookie = `${DEMO_COOKIE}=${DEMO_COOKIE_VALUE}; path=/; max-age=604800; samesite=lax`;
+    } catch {
+      /* cookies unavailable */
+    }
+    setPinUnlocked(true);
+    setQuickAdd(null);
+    setState((prev) => ({
+      ...demo,
+      session: { signedIn: true, email: demo.profile.email, mode: "demo" },
+      preferences: prev.preferences,
+      fx: { ...defaultFx, ...prev.fx, loading: false },
+    }));
+  }, []);
+
+  const exitDemo = useCallback(async () => {
+    try {
+      window.localStorage.removeItem(DEMO_STORAGE_KEY);
+      window.localStorage.removeItem(STORAGE_KEY);
+      document.cookie = `${DEMO_COOKIE}=; path=/; max-age=0; samesite=lax`;
+      const module = await import("./biometrics");
+      module.clearBiometric(stateRef.current.profile.id);
+    } catch {
+      /* storage may be unavailable */
+    }
+    setPinUnlocked(false);
+    setQuickAdd(null);
+    const fresh = createSeedData();
+    setState((prev) => ({
+      ...fresh,
+      session: { signedIn: false, email: null, mode: cloudMode ? "cloud" : "demo" },
+      preferences: prev.preferences,
+      fx: prev.fx,
     }));
   }, [cloudMode]);
 
@@ -905,7 +965,7 @@ export function MizanProvider({ children }: { children: ReactNode }) {
       profile: { ...prev.profile, baseCurrency: code },
     }));
 
-    if (cloudMode) {
+    if (isCloudSessionAllowed(cloudMode, stateRef.current.session.mode)) {
       void (async () => {
         const api = await cloudApi();
         await api.saveProfile({ baseCurrency: code });
@@ -915,27 +975,32 @@ export function MizanProvider({ children }: { children: ReactNode }) {
   }, [cloudMode, refreshFromCloud, toast]);
 
   /* ------------------------------------ PIN ----------------------------------- */
-  const setPin = useCallback<MizanContextValue["setPin"]>(async (pin) => {
-    if (!pin) {
+  const setPin = useCallback<MizanContextValue["setPin"]>(
+    async (pin) => {
+      if (!pin) {
+        // Cloud mode removes the server record; demo keeps it local only.
+        if (isCloudSessionAllowed(cloudMode, stateRef.current.session.mode)) await clearPin();
+        setState((prev) => ({
+          ...prev,
+          profile: { ...prev.profile, pin: null, pinEnabled: false },
+        }));
+        // Without the PIN fallback, biometric-only unlocking makes no sense.
+        void import("./biometrics").then((module) =>
+          module.clearBiometric(stateRef.current.profile.id),
+        );
+        setBiometricRecord(null);
+        return;
+      }
+      // Cloud mode hashes with scrypt on the server; demo hashes locally.
+      const hashed = await hashPin(pin);
       setState((prev) => ({
         ...prev,
-        profile: { ...prev.profile, pin: null, pinEnabled: false },
+        profile: { ...prev.profile, pin: hashed, pinEnabled: true },
       }));
-      // Without the PIN fallback, biometric-only unlocking makes no sense.
-      void import("./biometrics").then((module) =>
-        module.clearBiometric(stateRef.current.profile.id),
-      );
-      setBiometricRecord(null);
-      return;
-    }
-    // Only a salted SHA-256 digest reaches localStorage, never the digits.
-    const hashed = await hashPin(pin);
-    setState((prev) => ({
-      ...prev,
-      profile: { ...prev.profile, pin: hashed, pinEnabled: true },
-    }));
-    setPinUnlocked(true);
-  }, []);
+      setPinUnlocked(true);
+    },
+    [cloudMode],
+  );
 
   const forgotPin = useCallback<MizanContextValue["forgotPin"]>(async () => {
     const userId = stateRef.current.profile.id;
@@ -944,6 +1009,14 @@ export function MizanProvider({ children }: { children: ReactNode }) {
       ...prev,
       profile: { ...prev.profile, pin: null, pinEnabled: false },
     }));
+    if (isCloudSessionAllowed(cloudMode, stateRef.current.session.mode)) {
+      // Remove the server PIN too, otherwise the next sign-in would lock again.
+      try {
+        await clearPin();
+      } catch {
+        /* sign-out still clears the local lock */
+      }
+    }
     try {
       const module = await import("./biometrics");
       module.clearBiometric(userId);
@@ -953,7 +1026,7 @@ export function MizanProvider({ children }: { children: ReactNode }) {
     setBiometricRecord(null);
     setPinUnlocked(false);
     await signOut();
-  }, [signOut]);
+  }, [cloudMode, signOut]);
 
   const unlockPin = useCallback<MizanContextValue["unlockPin"]>(
     async (pin) => {
@@ -1297,7 +1370,7 @@ export function MizanProvider({ children }: { children: ReactNode }) {
   /* ---------------------------------- groups ---------------------------------- */
   const createGroup = useCallback<MizanContextValue["createGroup"]>(
     async (input) => {
-      if (cloudMode) {
+      if (isCloudSessionAllowed(cloudMode, stateRef.current.session.mode)) {
         try {
           const api = await cloudApi();
           const id = await api.createSpace({
@@ -1362,7 +1435,7 @@ export function MizanProvider({ children }: { children: ReactNode }) {
 
   const joinGroup = useCallback<MizanContextValue["joinGroup"]>(
     async (code) => {
-      if (cloudMode) {
+      if (isCloudSessionAllowed(cloudMode, stateRef.current.session.mode)) {
         try {
           const api = await cloudApi();
           const id = await api.joinSpace(code.trim().toUpperCase());
@@ -1671,7 +1744,7 @@ export function MizanProvider({ children }: { children: ReactNode }) {
       const emoji = patch.emoji.trim() || group.emoji;
       if (name.length < 2 || name.length > 80) return { ok: false, reason: "amount" };
 
-      if (cloudMode) {
+      if (isCloudSessionAllowed(cloudMode, stateRef.current.session.mode)) {
         try {
           const api = await cloudApi();
           await api.updateGroupSettingsRow(groupId, { name, emoji });
@@ -1728,7 +1801,7 @@ export function MizanProvider({ children }: { children: ReactNode }) {
         return { ok: false, reason: "last-admin" };
       }
 
-      if (cloudMode) {
+      if (isCloudSessionAllowed(cloudMode, stateRef.current.session.mode)) {
         try {
           const api = await cloudApi();
           await api.setMemberRoleRow(groupId, userId, role);
@@ -1791,7 +1864,7 @@ export function MizanProvider({ children }: { children: ReactNode }) {
         return { ok: false, reason: "pending" };
       }
 
-      if (cloudMode) {
+      if (isCloudSessionAllowed(cloudMode, stateRef.current.session.mode)) {
         try {
           const api = await cloudApi();
           await api.deleteGroupRow(groupId);
@@ -2059,12 +2132,13 @@ export function MizanProvider({ children }: { children: ReactNode }) {
   );
 
   const resetDemo = useCallback(() => {
-    if (cloudMode) {
+    const demoSession = stateRef.current.session.mode === "demo";
+    if (cloudMode && !demoSession) {
       // Cloud workspaces are never seeded over: sign out instead.
       void signOut();
       return;
     }
-    const fresh = createSeedData();
+    const fresh = demoSession ? createDemoData() : createSeedData();
     setState((prev) => ({
       ...fresh,
       profile: { ...fresh.profile, onboarded: true },
@@ -2077,7 +2151,7 @@ export function MizanProvider({ children }: { children: ReactNode }) {
 
   /* ------------------------------ delete account ----------------------------- */
   const deleteAccount = useCallback<MizanContextValue["deleteAccount"]>(async () => {
-    if (!cloudMode) {
+    if (!isCloudSessionAllowed(cloudMode, state.session.mode)) {
       const uid = state.profile.id;
       const mineGroups = state.groups.filter((group) =>
         group.members.some((member) => member.userId === uid),
@@ -2099,6 +2173,7 @@ export function MizanProvider({ children }: { children: ReactNode }) {
       }
       try {
         window.localStorage.removeItem(STORAGE_KEY);
+        window.localStorage.removeItem(DEMO_STORAGE_KEY);
         window.localStorage.removeItem(PREFS_KEY);
         const module = await import("./biometrics");
         module.clearAllBiometrics();
@@ -2165,6 +2240,7 @@ export function MizanProvider({ children }: { children: ReactNode }) {
     state.groups,
     state.expenses,
     state.settlements,
+    state.session.mode,
   ]);
 
   const unreadCount = useMemo(
@@ -2270,6 +2346,8 @@ export function MizanProvider({ children }: { children: ReactNode }) {
       signIn,
       signUp,
       signOut,
+      enterDemo,
+      exitDemo,
       forgotPin,
       completeOnboarding,
       updateProfile,
@@ -2304,6 +2382,8 @@ export function MizanProvider({ children }: { children: ReactNode }) {
       signIn,
       signUp,
       signOut,
+      enterDemo,
+      exitDemo,
       forgotPin,
       completeOnboarding,
       updateProfile,

@@ -81,6 +81,20 @@ export const dict = {
   "auth.haveAccount": { en: "Already have an account?", ar: "لديك حساب بالفعل؟" },
   "auth.noAccount": { en: "New to MIZAN?", ar: "جديد على ميزان؟" },
   "auth.demoCta": { en: "Explore the demo workspace", ar: "استكشف مساحة العرض التجريبية" },
+  "auth.tryDemo": { en: "Try Live Demo", ar: "جرب النسخة التجريبية" },
+  "auth.google": { en: "Continue with Google", ar: "المتابعة عبر Google" },
+  "auth.googleBusy": { en: "Opening Google…", ar: "جارٍ فتح Google…" },
+  "auth.googleFailed": { en: "Could not start Google sign-in. Try again.", ar: "لم نتمكن من بدء الدخول عبر Google. حاول مجدداً." },
+  "auth.googleUnavailable": { en: "Google sign-in needs a connected Supabase project. Try the live demo instead.", ar: "الدخول عبر Google يحتاج اتصال مشروع Supabase. جرّب النسخة التجريبية بدلاً منها." },
+  "demo.banner": { en: "Live demo — data stays in this browser only.", ar: "نسخة تجريبية — البيانات تبقى في هذا المتصفح فقط." },
+  "demo.createAccount": { en: "Create Real Account", ar: "إنشاء حساب حقيقي" },
+  "demo.dismiss": { en: "Dismiss demo notice", ar: "إخفاء تنبيه النسخة التجريبية" },
+  "authError.title": { en: "Sign-in did not finish", ar: "لم يكتمل تسجيل الدخول" },
+  "authError.body": { en: "The sign-in link did not work. Try again from the sign-in screen.", ar: "لم يعمل رابط تسجيل الدخول. حاول مجدداً من شاشة الدخول." },
+  "authError.cancelled": { en: "Google sign-in was cancelled.", ar: "تم إلغاء الدخول عبر Google." },
+  "authError.invalid": { en: "This link is invalid or it expired. Request a new one.", ar: "هذا الرابط غير صالح أو انتهت صلاحيته. اطلب رابطاً جديداً." },
+  "authError.config": { en: "Supabase is not configured on this deployment.", ar: "Supabase غير مهيّأ على هذا النشر." },
+  "authError.back": { en: "Back to sign in", ar: "العودة لتسجيل الدخول" },
   "auth.demoHint": { en: "No card, no setup — a fully seeded co-living household.", ar: "بدون بيانات دفع أو إعداد — بيت مشترك مُجهّز بالكامل." },
   "auth.terms": { en: "By continuing you agree to keep your roommates honest.", ar: "بالمتابعة، أنت توافق على أن تكون صريحاً مع رفقاء السكن." },
   "auth.errorEmail": { en: "Enter a valid email address.", ar: "أدخل بريداً إلكترونياً صحيحاً." },
@@ -153,6 +167,8 @@ export const dict = {
   },
   "reset.checking": { en: "Checking your link…", ar: "جارٍ التحقق من رابطك…" },
   "reset.back": { en: "Back to sign in", ar: "العودة لتسجيل الدخول" },
+  "reset.rule": { en: "Use at least 8 characters.", ar: "استخدم ٨ أحرف على الأقل." },
+  "reset.unavailable": { en: "Password reset needs a connected Supabase project.", ar: "إعادة تعيين كلمة المرور تحتاج اتصال مشروع Supabase." },
 
   /* ---------------- onboarding ---------------- */
   "ob.step": { en: "Step {n} of 2", ar: "الخطوة {n} من ٢" },
@@ -195,6 +211,10 @@ export const dict = {
   "dash.convert": { en: "Convert", ar: "تحويل عملة" },
   "dash.noGroups": { en: "No shared space yet", ar: "لا توجد مساحة مشتركة بعد" },
   "dash.noGroupsSub": { en: "Invite a roommate and start a ledger.", ar: "ادعُ رفيق سكن وابدأ دفتراً." },
+  "dash.welcomeTitle": { en: "Welcome to MIZAN", ar: "أهلاً بك في ميزان" },
+  "dash.welcomeBody": { en: "Start with a shared space for your home, or log your first personal expense.", ar: "ابدأ بمساحة مشتركة لبيتك، أو سجّل أول مصروف شخصي لك." },
+  "dash.firstSpace": { en: "Create your first space", ar: "أنشئ أول مساحة" },
+  "dash.firstExpense": { en: "Add your first expense", ar: "أضف أول مصروف" },
 
   /* ---------------- personal ---------------- */
   "personal.title": { en: "Personal wallet", ar: "المحفظة الشخصية" },
@@ -233,6 +253,9 @@ export const dict = {
   "personal.groupSync": { en: "Shared expense", ar: "مصروف مشترك" },
   "personal.reimbursement": { en: "Reimbursement", ar: "تعويض" },
   "personal.empty": { en: "No transactions match this filter.", ar: "لا توجد معاملات تطابق هذا الفلتر." },
+  "personal.emptyAll": { en: "Your wallet is empty", ar: "محفظتك فارغة" },
+  "personal.emptyAllSub": { en: "Add your first expense or income to see your balance here.", ar: "أضف أول مصروف أو دخل لترى رصيدك هنا." },
+  "personal.emptyCta": { en: "Add your first expense", ar: "أضف أول مصروف" },
   "personal.addIncome": { en: "Add income", ar: "إضافة دخل" },
   "personal.addExpense": { en: "Add expense", ar: "إضافة مصروف" },
   "personal.category": { en: "Category", ar: "الفئة" },
@@ -630,6 +653,9 @@ export const dict = {
   "settings.configured": { en: "Configured", ar: "مُهيّأ" },
   "settings.notConfigured": { en: "Not configured", ar: "غير مُهيّأ" },
   "settings.signOutSub": { en: "Your demo data stays on this device.", ar: "تبقى بيانات العرض على هذا الجهاز." },
+  "settings.supportTitle": { en: "Support", ar: "الدعم" },
+  "settings.supportSub": { en: "Need help with your account or a shared space? Reach us directly.", ar: "تحتاج مساعدة في حسابك أو مساحة مشتركة؟ تواصل معنا مباشرة." },
+  "settings.supportCta": { en: "Contact support", ar: "تواصل مع الدعم" },
   "activity.filterAll": { en: "Everything", ar: "الكل" },
   "activity.filterUnread": { en: "Unread", ar: "غير مقروء" },
 
@@ -759,6 +785,18 @@ export const dict = {
   },
   "misc.adminOnly": { en: "Admin only", ar: "للمدير فقط" },
   "misc.classic": { en: "Classic", ar: "كلاسيكي" },
+
+  /* ---------------- legal, footer & support ---------------- */
+  "footer.privacy": { en: "Privacy Policy", ar: "سياسة الخصوصية" },
+  "footer.terms": { en: "Terms of Service", ar: "شروط الاستخدام" },
+  "footer.support": { en: "Support", ar: "الدعم" },
+  "legal.backHome": { en: "Back to MIZAN", ar: "العودة إلى ميزان" },
+  "legal.updated": { en: "Last updated: December 2026", ar: "آخر تحديث: ديسمبر ٢٠٢٦" },
+  "legal.privacyTitle": { en: "Privacy Policy", ar: "سياسة الخصوصية" },
+  "legal.termsTitle": { en: "Terms of Service", ar: "شروط الاستخدام" },
+  "legal.contact": { en: "Questions about this page? Contact support.", ar: "لديك سؤال حول هذه الصفحة؟ تواصل مع الدعم." },
+  "support.email": { en: "Email", ar: "البريد الإلكتروني" },
+  "support.whatsapp": { en: "WhatsApp", ar: "واتساب" },
 } as const;
 
 export type TKey = keyof typeof dict;

@@ -1,4 +1,4 @@
-import { splitEqually } from "./finance";
+import { round2, splitEqually } from "./finance";
 import type {
   AppNotification,
   AuditEntry,
@@ -590,6 +590,117 @@ export function createSeedData(): MizanData {
     audit,
     personal,
     budgets,
+    notifications,
+  };
+}
+
+const RWF_PER_EGP = 1475 / 48.6;
+const rwfToEgp = (amount: number): number => round2(amount / RWF_PER_EGP);
+
+/**
+ * Client-side live demo workspace: one shared apartment in EGP, a personal
+ * wallet with EGP and RWF activity, and pending + confirmed settlements.
+ * It lives only in browser state / localStorage and never touches Supabase.
+ */
+export function createDemoData(): MizanData {
+  const base = createSeedData();
+  const apartment = base.groups.find((group) => group.id === "g_apartment") ?? base.groups[0];
+
+  const profile: Profile = {
+    ...base.profile,
+    id: ME,
+    name: "Demo User",
+    username: "demo",
+    email: "demo@mizan.app",
+    baseCurrency: "EGP",
+    pin: null,
+    pinEnabled: false,
+    onboarded: true,
+  };
+
+  const groups: Group[] = [
+    {
+      ...apartment,
+      members: apartment.members.map((member) =>
+        member.userId === ME
+          ? { ...member, name: profile.name, username: profile.username }
+          : member,
+      ),
+    },
+  ];
+
+  const expenses = base.expenses
+    .filter((expense) => expense.groupId === apartment.id)
+    .map((expense) => ({ ...expense }));
+  const settlements = base.settlements
+    .filter((settlement) => settlement.groupId === apartment.id)
+    .map((settlement) => ({ ...settlement }));
+  const audit = base.audit
+    .filter((entry) => entry.groupId === apartment.id)
+    .map((entry) => (entry.actorName === "User" ? { ...entry, actorName: profile.name } : entry));
+  const notifications = base.notifications
+    .filter((notification) => notification.groupId === apartment.id)
+    .map((notification) => ({ ...notification }));
+
+  const rwfPersonal: PersonalTxn[] = [
+    {
+      id: "p_demo_rwf_income",
+      type: "income",
+      amount: 450000,
+      currency: "RWF",
+      baseAmount: rwfToEgp(450000),
+      category: "income",
+      note: "Kigali freelance project",
+      date: daysAgo(2, 10),
+      source: "manual",
+    },
+    {
+      id: "p_demo_rwf_rent",
+      type: "expense",
+      amount: 120000,
+      currency: "RWF",
+      baseAmount: rwfToEgp(120000),
+      category: "rent",
+      note: "Kigali room deposit",
+      date: daysAgo(6),
+      source: "manual",
+    },
+    {
+      id: "p_demo_rwf_market",
+      type: "expense",
+      amount: 18500,
+      currency: "RWF",
+      baseAmount: rwfToEgp(18500),
+      category: "groceries",
+      note: "Kimironko market",
+      date: daysAgo(3),
+      source: "manual",
+    },
+    {
+      id: "p_demo_rwf_moto",
+      type: "expense",
+      amount: 3500,
+      currency: "RWF",
+      baseAmount: rwfToEgp(3500),
+      category: "transport",
+      note: "Moto taxi",
+      date: daysAgo(1, 9),
+      source: "manual",
+    },
+  ];
+
+  const personal = [...rwfPersonal, ...base.personal].sort(
+    (a, b) => new Date(b.date).getTime() - new Date(a.date).getTime(),
+  );
+
+  return {
+    profile,
+    groups,
+    expenses,
+    settlements,
+    audit,
+    personal,
+    budgets: base.budgets,
     notifications,
   };
 }

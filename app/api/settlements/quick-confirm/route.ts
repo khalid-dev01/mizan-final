@@ -63,18 +63,25 @@ export async function POST(request: Request) {
 
   if (!safeEqual(signature, expected)) return respond(403, { error: "Invalid token." });
 
-  if (settlement.status !== "pending") {
-    return respond(200, { ok: true, already: true });
-  }
-
-  // Mark confirmed via a SECURITY DEFINER RPC.
-  const { error: rpcErr } = await admin.rpc("confirm_settlement_service", {
+  // Claim the pending row atomically via a SECURITY DEFINER RPC. It returns
+  // the settlement id only when THIS call moved the row from pending to
+  // confirmed; a replay (or a declined/unknown row) returns null.
+  const { data: claimed, error: rpcErr } = await admin.rpc("confirm_settlement_service", {
     p_settlement: settlementId,
     p_recipient: settlement.to_user,
   });
   if (rpcErr) return respond(500, { error: rpcErr.message });
+  const claimedId = Array.isArray(claimed) ? claimed[0] : claimed;
+  if (!claimedId) {
+    return respond(409, {
+      error: "This settlement was already processed.",
+      errorEn: "This settlement was already processed.",
+      errorAr: "تمت معالجة هذه التسوية بالفعل.",
+      already: true,
+    });
+  }
 
-  // Send confirmation push back to the payer.
+  // Send confirmation push back to the payer only after the atomic claim.
   if (publicKey && privateKey) {
     try {
       webpush.setVapidDetails(subject, publicKey, privateKey);

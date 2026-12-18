@@ -11,6 +11,7 @@ import {
   Plus,
   RefreshCw,
   Scale,
+  Sparkles,
   Users,
   Wallet,
 } from "lucide-react";
@@ -159,6 +160,14 @@ export default function HubPage() {
       .slice(0, 6);
   }, [state.personal, state.expenses, myGroups, me.id, t]);
 
+  const startCreateSpace = () => {
+    try {
+      window.sessionStorage.setItem("mizan.pending", "create");
+    } catch {
+      /* storage unavailable */
+    }
+  };
+
   const hour = new Date().getHours();
   const greeting =
     hour < 12
@@ -193,6 +202,36 @@ export default function HubPage() {
           </button>
         </div>
       </div>
+
+      {state.personal.length === 0 && myGroups.length === 0 && (
+        <FadeIn>
+          <section className="card p-6">
+            <EmptyState
+              icon={<Sparkles size={18} />}
+              title={t("dash.welcomeTitle")}
+              body={t("dash.welcomeBody")}
+              action={
+                <div className="flex flex-wrap justify-center gap-2">
+                  <Link
+                    href="/groups"
+                    onClick={startCreateSpace}
+                    className="btn-primary py-2 text-[11px]"
+                  >
+                    <Plus size={12} /> {t("dash.firstSpace")}
+                  </Link>
+                  <button
+                    type="button"
+                    onClick={() => openQuickAdd({ tab: "expense" })}
+                    className="btn-ghost py-2 text-[11px]"
+                  >
+                    {t("dash.firstExpense")}
+                  </button>
+                </div>
+              }
+            />
+          </section>
+        </FadeIn>
+      )}
 
       <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2 xl:grid-cols-12">
         {/* personal hero */}
@@ -431,9 +470,22 @@ export default function HubPage() {
                 title={t("dash.noGroups")}
                 body={t("dash.noGroupsSub")}
                 action={
-                  <Link href="/groups" className="btn-primary py-2 text-[11px]">
-                    <Plus size={12} /> {t("groups.create")}
-                  </Link>
+                  <div className="flex flex-wrap justify-center gap-2">
+                    <Link
+                      href="/groups"
+                      onClick={startCreateSpace}
+                      className="btn-primary py-2 text-[11px]"
+                    >
+                      <Plus size={12} /> {t("dash.firstSpace")}
+                    </Link>
+                    <button
+                      type="button"
+                      onClick={() => openQuickAdd({ tab: "expense" })}
+                      className="btn-ghost py-2 text-[11px]"
+                    >
+                      {t("dash.firstExpense")}
+                    </button>
+                  </div>
                 }
               />
             ) : (

@@ -41,7 +41,7 @@ import { CATEGORIES, categoryMeta, currencyMeta, CURRENCIES, type CategoryId, ty
 import { cn, toneHex } from "@/lib/utils";
 
 export default function PersonalPage() {
-  const { state, t, locale, personalBalance, setLocale } = useMizan();
+  const { state, t, locale, personalBalance, setLocale, openQuickAdd } = useMizan();
 
   const base = state.profile.baseCurrency;
   const balances = personalBalance();
@@ -524,7 +524,24 @@ export default function PersonalPage() {
 
               {transactions.length === 0 ? (
                 <div className="p-6">
-                  <EmptyState icon={<Wallet size={18} />} title={t("personal.empty")} />
+                  {state.personal.length === 0 ? (
+                    <EmptyState
+                      icon={<Wallet size={18} />}
+                      title={t("personal.emptyAll")}
+                      body={t("personal.emptyAllSub")}
+                      action={
+                        <button
+                          type="button"
+                          onClick={() => openQuickAdd({ tab: "expense" })}
+                          className="btn-primary py-2 text-[11px]"
+                        >
+                          <Sparkles size={12} /> {t("personal.emptyCta")}
+                        </button>
+                      }
+                    />
+                  ) : (
+                    <EmptyState icon={<Wallet size={18} />} title={t("personal.empty")} />
+                  )}
                 </div>
               ) : (
                 <div className="scrollbar-slim max-h-[560px] overflow-y-auto">

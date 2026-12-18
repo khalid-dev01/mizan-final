@@ -46,7 +46,6 @@ interface ProfileRow {
   avatar_url: string | null;
   avatar_tone: string;
   base_currency: CurrencyCode;
-  pin_hash: string | null;
   pin_enabled: boolean;
   onboarded: boolean;
   created_at: string;
@@ -471,7 +470,8 @@ async function assembleWorkspace(
     avatarUrl: profile.avatar_url,
     avatarTone: profile.avatar_tone,
     baseCurrency: profile.base_currency,
-    pin: profile.pin_enabled ? profile.pin_hash : null,
+    // The server verifies the PIN; the client only needs to know one is set.
+    pin: profile.pin_enabled ? "scrypt:server" : null,
     pinEnabled: profile.pin_enabled,
     onboarded: profile.onboarded,
     createdAt: profile.created_at,

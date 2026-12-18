@@ -16,13 +16,16 @@ import {
   Sun,
   Users,
 } from "lucide-react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
 import { BrandLockup, LogoMark } from "@/components/brand/logo";
 import { Avatar, Badge, Field, IconButton, Segmented } from "@/components/ui/primitives";
 import { FadeIn } from "@/components/ui/motion";
+import { AUTH_MODE_KEY, DEMO_BANNER_KEY } from "@/lib/demo";
 import { formatMoney } from "@/lib/format";
 import { supabase } from "@/lib/supabase/client";
+import { supportHref } from "@/lib/support";
 import { useMizan } from "@/lib/store";
 import type { Locale } from "@/lib/types";
 import { cn, isEmail, isValidUsername, normalizeUsername } from "@/lib/utils";
@@ -40,6 +43,7 @@ export default function AuthPage() {
     setTheme,
     signIn,
     signUp,
+    enterDemo,
     cloudMode,
     toast,
   } = useMizan();
@@ -53,6 +57,7 @@ export default function AuthPage() {
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
+  const [googleBusy, setGoogleBusy] = useState(false);
   const [resetBusy, setResetBusy] = useState(false);
 
   useEffect(() => {
@@ -61,6 +66,18 @@ export default function AuthPage() {
       router.replace(state.profile.onboarded ? "/hub" : "/onboarding");
     }
   }, [hydrated, state.session.signedIn, state.profile.onboarded, router]);
+
+  // Leaving demo mode sends the visitor here to create a real account.
+  useEffect(() => {
+    try {
+      if (window.sessionStorage.getItem(AUTH_MODE_KEY) === "signup") {
+        window.sessionStorage.removeItem(AUTH_MODE_KEY);
+        setMode("signup");
+      }
+    } catch {
+      /* storage unavailable */
+    }
+  }, []);
 
   const isDark = state.preferences.theme === "dark";
 
@@ -119,7 +136,7 @@ export default function AuthPage() {
     setResetBusy(true);
     try {
       const { error } = await supabase().auth.resetPasswordForEmail(email.trim(), {
-        redirectTo: `${window.location.origin}/reset-password`,
+        redirectTo: `${window.location.origin}/auth/callback?next=/auth/update-password`,
       });
       if (error) {
         setErrors({ form: t("auth.forgotFailed") });
@@ -133,10 +150,36 @@ export default function AuthPage() {
     }
   };
 
-  const enterDemo = () => {
-    void signIn(state.profile.email);
+  const continueWithGoogle = async () => {
+    setNotice("");
+    setErrors({});
+    if (!cloudMode) {
+      setNotice(t("auth.googleUnavailable"));
+      return;
+    }
+    setGoogleBusy(true);
+    try {
+      const { error } = await supabase().auth.signInWithOAuth({
+        provider: "google",
+        options: { redirectTo: `${window.location.origin}/auth/callback` },
+      });
+      if (error) setErrors({ form: t("auth.googleFailed") });
+    } catch {
+      setErrors({ form: t("auth.googleFailed") });
+    } finally {
+      setGoogleBusy(false);
+    }
+  };
+
+  const startDemo = () => {
+    try {
+      window.sessionStorage.removeItem(DEMO_BANNER_KEY);
+    } catch {
+      /* storage unavailable */
+    }
+    enterDemo();
     toast(locale === "ar" ? "مساحة العرض جاهزة — أهلاً بك" : "Demo workspace ready — welcome in", "info");
-    router.push(state.profile.onboarded ? "/hub" : "/onboarding");
+    router.push("/hub");
   };
 
   return (
@@ -266,7 +309,26 @@ export default function AuthPage() {
                 {mode === "signin" ? t("auth.signInSub") : t("auth.signUpSub")}
               </p>
 
-              <form onSubmit={submit} className="mt-6 space-y-3.5" noValidate>
+              <div className="mt-6">
+                <button
+                  type="button"
+                  onClick={() => void continueWithGoogle()}
+                  disabled={googleBusy}
+                  className="btn-ghost w-full justify-center gap-2.5 py-3 text-[12px] font-semibold disabled:opacity-60"
+                >
+                  <GoogleIcon />
+                  {googleBusy ? t("auth.googleBusy") : t("auth.google")}
+                </button>
+                <div className="my-5 flex items-center gap-3">
+                  <span className="h-px flex-1 bg-line/10" />
+                  <span className="text-[10px] font-medium uppercase tracking-[0.18em] text-faint">
+                    {t("auth.or")}
+                  </span>
+                  <span className="h-px flex-1 bg-line/10" />
+                </div>
+              </div>
+
+              <form onSubmit={submit} className="space-y-3.5" noValidate>
                 {mode === "signup" && (
                   <div className="grid gap-3.5 sm:grid-cols-2">
                     <Field label={t("auth.name")} error={errors.name}>
@@ -361,30 +423,26 @@ export default function AuthPage() {
                 </button>
               </form>
 
-              {!cloudMode && (
-                <div className="my-5 flex items-center gap-3">
+              <div className="my-5 flex items-center gap-3">
                 <span className="h-px flex-1 bg-line/10" />
                 <span className="text-[10px] font-medium uppercase tracking-[0.18em] text-faint">
                   {t("auth.or")}
                 </span>
-                  <span className="h-px flex-1 bg-line/10" />
-                </div>
-              )}
+                <span className="h-px flex-1 bg-line/10" />
+              </div>
 
-              {!cloudMode && (
-                <button type="button" onClick={enterDemo} className="btn-ghost w-full justify-between py-3.5 text-start">
+              <button type="button" onClick={startDemo} className="btn-ghost w-full justify-between py-3.5 text-start">
                 <span className="flex items-center gap-2.5">
                   <span className="flex h-7 w-7 items-center justify-center rounded-full bg-brand/15 text-brand">
                     <Sparkles size={13} />
                   </span>
                   <span className="flex flex-col leading-tight">
-                    <span className="text-[12.5px] font-semibold text-ink">{t("auth.demoCta")}</span>
+                    <span className="text-[12.5px] font-semibold text-ink">{t("auth.tryDemo")}</span>
                     <span className="text-[10.5px] font-normal text-faint">{t("auth.demoHint")}</span>
                   </span>
                 </span>
-                  <ArrowRight size={14} className="text-faint rtl:rotate-180" />
-                </button>
-              )}
+                <ArrowRight size={14} className="text-faint rtl:rotate-180" />
+              </button>
 
               <p className="mt-5 text-center text-[10.5px] leading-relaxed text-faint">
                 {mode === "signin" ? t("auth.noAccount") : t("auth.haveAccount")}{" "}
@@ -403,12 +461,49 @@ export default function AuthPage() {
             {cloudMode ? t("auth.cloudConnected") : t("auth.localMode")}
           </p>
 
-          <p className="mt-3 border-t border-line/10 pt-4 text-center text-[10px] leading-relaxed text-faint">
-            {t("auth.terms")}
-          </p>
+          <div className="mt-3 flex flex-wrap items-center justify-center gap-x-4 gap-y-1.5 border-t border-line/10 pt-4 text-center text-[10px] leading-relaxed text-faint">
+            <Link href="/privacy" className="transition hover:text-brand">
+              {t("footer.privacy")}
+            </Link>
+            <Link href="/terms" className="transition hover:text-brand">
+              {t("footer.terms")}
+            </Link>
+            <a
+              href={supportHref()}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="transition hover:text-brand"
+            >
+              {t("footer.support")}
+            </a>
+          </div>
+          <p className="mt-2 text-center text-[10px] leading-relaxed text-faint">{t("auth.terms")}</p>
         </div>
       </section>
     </div>
+  );
+}
+
+function GoogleIcon() {
+  return (
+    <svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true">
+      <path
+        fill="#4285F4"
+        d="M23.5 12.27c0-.85-.08-1.67-.22-2.45H12v4.64h6.45a5.52 5.52 0 0 1-2.4 3.62v3h3.88c2.27-2.09 3.57-5.17 3.57-8.81z"
+      />
+      <path
+        fill="#34A853"
+        d="M12 24c3.24 0 5.96-1.07 7.94-2.91l-3.88-3c-1.08.72-2.45 1.15-4.06 1.15-3.12 0-5.77-2.11-6.71-4.94H1.28v3.1A12 12 0 0 0 12 24z"
+      />
+      <path
+        fill="#FBBC05"
+        d="M5.29 14.3a7.2 7.2 0 0 1 0-4.6V6.6H1.28a12 12 0 0 0 0 10.8l4.01-3.1z"
+      />
+      <path
+        fill="#EA4335"
+        d="M12 4.76c1.76 0 3.34.6 4.59 1.8l3.44-3.44C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.28 6.6l4.01 3.1C6.23 6.87 8.88 4.76 12 4.76z"
+      />
+    </svg>
   );
 }
 

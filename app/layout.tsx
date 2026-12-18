@@ -60,7 +60,9 @@ const themeBootstrap = `
   try {
     var raw = localStorage.getItem('mizan.state.v2');
     var state = raw ? JSON.parse(raw) : {};
-    var prefs = state.preferences || {};
+    var prefsRaw = localStorage.getItem('mizan.prefs.v1');
+    var prefsFile = prefsRaw ? JSON.parse(prefsRaw) : {};
+    var prefs = (state && state.preferences) || prefsFile.preferences || {};
     var theme = prefs.theme || 'dark';
     var locale = prefs.locale || 'en';
     var light = theme === 'light' || (theme === 'system' && window.matchMedia('(prefers-color-scheme: light)').matches);
