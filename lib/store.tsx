@@ -13,6 +13,7 @@ import {
 import type { BiometricRecord } from "./biometrics";
 import { fetchLiveRates, convert, SEED_RATES } from "./currency";
 import { computeBalances, openBalanceFor, round2, splitEqually } from "./finance";
+import { payableForPair, validateSettlementAmount } from "./settlement";
 import { detachPushDevice, sendGroupPush } from "./push";
 import { translate, type TKey } from "./i18n";
 import { createDemoData, createSeedData, DIRECTORY, ME, type MizanData } from "./seed";
@@ -132,6 +133,7 @@ interface ActionResult {
     | "invalid-code"
     | "already-member"
     | "amount"
+    | "overpay"
     | "not-found"
     | "last-admin"
     | "balances"
@@ -1907,13 +1909,29 @@ export function MizanProvider({ children }: { children: ReactNode }) {
     (input) => {
       const group = state.groups.find((g) => g.id === input.groupId);
       if (!group) return { ok: false, reason: "not-found" };
-      if (!(input.amount > 0)) return { ok: false, reason: "amount" };
+      // Validate against confirmed debt minus pending outgoing requests so two
+      // overlapping partial settlements can never exceed what is owed.
+      const { payable } = payableForPair({
+        expenses: state.expenses.filter((expense) => expense.groupId === input.groupId),
+        settlements: state.settlements.filter((settlement) => settlement.groupId === input.groupId),
+        from: input.from,
+        to: input.to,
+      });
+      const checked = validateSettlementAmount({
+        amount: input.amount,
+        currency: group.currency,
+        payable,
+      });
+      if (!checked.ok || checked.amount === undefined) {
+        return { ok: false, reason: checked.error === "overpay" ? "overpay" : "amount" };
+      }
       const settlement: Settlement = {
         id: cloudMode ? crypto.randomUUID() : uid("stl"),
         groupId: input.groupId,
         from: input.from,
         to: input.to,
-        amount: round2(input.amount),
+        // Save the exact amount entered (e.g. 5,000), never the full owed balance.
+        amount: checked.amount,
         currency: group.currency,
         status: "pending",
         note: input.note.trim(),
@@ -1965,7 +1983,17 @@ export function MizanProvider({ children }: { children: ReactNode }) {
 
       return { ok: true, id: settlement.id };
     },
-    [cloudMode, makeAudit, makeNotification, memberName, refreshFromCloud, state.groups, toast],
+    [
+      cloudMode,
+      makeAudit,
+      makeNotification,
+      memberName,
+      refreshFromCloud,
+      state.expenses,
+      state.groups,
+      state.settlements,
+      toast,
+    ],
   );
 
   const confirmSettlement = useCallback(

@@ -115,6 +115,9 @@ describe("POST /api/settlements/quick-confirm", () => {
       p_recipient: RECIPIENT,
     });
     expect(mocks.sendNotification).toHaveBeenCalledTimes(1);
+    // The quick-confirm push reflects the exact settled amount (here a partial payment).
+    const payload = JSON.parse(String(mocks.sendNotification.mock.calls[0][1])) as { body: string };
+    expect(payload.body).toContain("125");
   });
 
   it("rejects a second attempt with 409 and sends no duplicate push", async () => {

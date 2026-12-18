@@ -44,12 +44,19 @@ import {
   Tabs,
 } from "@/components/ui/primitives";
 import { debtReason, pairwiseBalances, round2 } from "@/lib/finance";
+import {
+  formatAmountInput,
+  payableForPair,
+  roundCurrency,
+  sanitizeAmountInput,
+  validateSettlementAmount,
+} from "@/lib/settlement";
 import { exportGroupCSV, exportGroupPDF } from "@/lib/export";
 import { categoryLabel, formatDate, formatMoney, formatDateTime, timeAgo } from "@/lib/format";
 import { useMizan } from "@/lib/store";
 import type { AuditAction, AuditEntry, CurrencyCode, Expense, Settlement } from "@/lib/types";
 import { categoryMeta } from "@/lib/types";
-import { cn, safeNumber } from "@/lib/utils";
+import { cn } from "@/lib/utils";
 
 type TabId = "expenses" | "balances" | "members" | "audit";
 
@@ -1016,9 +1023,6 @@ export default function GroupPage() {
           groupId={group.id}
           creditorId={settleTarget}
           currency={group.currency}
-          suggested={
-            transfers.find((transfer) => transfer.from === me.id && transfer.to === settleTarget)?.amount ?? 0
-          }
           onDone={() => setSettleTarget(null)}
         />
       )}
@@ -1335,7 +1339,6 @@ function SettleModal({
   groupId,
   creditorId,
   currency,
-  suggested,
   onDone,
 }: {
   open: boolean;
@@ -1343,42 +1346,60 @@ function SettleModal({
   groupId: string;
   creditorId: string;
   currency: CurrencyCode;
-  suggested: number;
   onDone: () => void;
 }) {
   const { t, locale, state, requestSettlement, toast } = useMizan();
-  const [amount, setAmount] = useState(String(Math.max(0.1, Math.round(suggested * 100) / 100)));
+  const group = state.groups.find((candidate) => candidate.id === groupId);
+  const creditor = group?.members.find((member) => member.userId === creditorId);
+
+  // Confirmed debt between this pair, minus pending outgoing requests: the new
+  // partial settlement can never push the pair past what is actually owed.
+  const pair = useMemo(
+    () =>
+      payableForPair({
+        expenses: state.expenses.filter((expense) => expense.groupId === groupId),
+        settlements: state.settlements.filter((settlement) => settlement.groupId === groupId),
+        from: state.profile.id,
+        to: creditorId,
+      }),
+    [creditorId, groupId, state.expenses, state.profile.id, state.settlements],
+  );
+
+  const [amount, setAmount] = useState(() => formatAmountInput(pair.payable, currency));
   const [note, setNote] = useState("");
   const [error, setError] = useState("");
 
-  const group = state.groups.find((candidate) => candidate.id === groupId);
-  const creditor = group?.members.find((member) => member.userId === creditorId);
-  // Only the direct debt to this person can be settled from here.
-  const myDebt =
-    pairwiseBalances(
-      state.expenses.filter((expense) => expense.groupId === groupId),
-      state.settlements.filter((settlement) => settlement.groupId === groupId),
-    ).find((transfer) => transfer.from === state.profile.id && transfer.to === creditorId)?.amount ?? 0;
+  const numeric = Number(amount);
+  const entered = Number.isFinite(numeric) && numeric > 0 ? roundCurrency(numeric, currency) : 0;
+  // What remains owed after this payment (the still-pending part stays visible).
+  const remaining = Math.max(0, round2(pair.owed - entered));
+
+  const resetFullAmount = () => {
+    setAmount(formatAmountInput(pair.payable, currency));
+    setError("");
+  };
 
   const submit = () => {
-    const value = safeNumber(amount);
-    if (!(value > 0)) {
-      setError(t("form.invalidAmount"));
-      return;
-    }
-    if (value > myDebt + 0.02) {
-      setError(t("settle.insufficient"));
+    const checked = validateSettlementAmount({ amount, currency, payable: pair.payable });
+    if (!checked.ok || checked.amount === undefined) {
+      const key =
+        checked.error === "overpay"
+          ? "settle.overpay"
+          : checked.error === "not-positive"
+            ? "settle.notPositive"
+            : "settle.invalid";
+      setError(t(key));
       return;
     }
     const result = requestSettlement({
       groupId,
       from: state.profile.id,
       to: creditorId,
-      amount: value,
+      amount: checked.amount,
       note,
     });
     if (!result.ok) {
-      setError(t("form.invalidAmount"));
+      setError(t(result.reason === "overpay" ? "settle.overpay" : "settle.notPositive"));
       return;
     }
     toast(t("toast.settlementRequested"));
@@ -1412,28 +1433,58 @@ function SettleModal({
         </div>
         <span className="text-[10px] text-faint">
           {t("group.youOwe")}{" "}
-          <span className="font-semibold text-rose">{formatMoney(myDebt, currency, locale)}</span>
+          <span className="font-semibold text-rose">{formatMoney(pair.owed, currency, locale)}</span>
         </span>
       </div>
 
       <div className="space-y-3">
         <Field label={t("settle.amount")} error={error}>
-          <div className="relative">
-            <input
-              className="field pe-14 text-end font-display text-base font-semibold tabular-nums"
-              inputMode="decimal"
-              value={amount}
-              onChange={(event) => {
-                setAmount(event.target.value.replace(/[^\d.]/g, ""));
-                setError("");
-              }}
-              dir="ltr"
-            />
-            <span className="pointer-events-none absolute inset-y-0 end-3.5 flex items-center text-[10px] font-semibold text-faint">
-              {currency}
-            </span>
+          <div className="flex items-stretch gap-2">
+            <div className="relative min-w-0 flex-1">
+              <input
+                className="field pe-14 text-end font-display text-base font-semibold tabular-nums"
+                inputMode={currency === "RWF" ? "numeric" : "decimal"}
+                value={amount}
+                onChange={(event) => {
+                  setAmount(sanitizeAmountInput(event.target.value, currency));
+                  setError("");
+                }}
+                dir="ltr"
+              />
+              <span className="pointer-events-none absolute inset-y-0 end-3.5 flex items-center text-[10px] font-semibold text-faint">
+                {currency}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={resetFullAmount}
+              disabled={pair.payable <= 0}
+              className="shrink-0 rounded-xl border border-brand/30 bg-brand/[0.07] px-3 py-2 text-[10.5px] font-semibold text-brand transition hover:bg-brand/15 disabled:opacity-40"
+            >
+              {t("settle.fullAmount")}
+            </button>
           </div>
         </Field>
+
+        <div className="flex items-center justify-between gap-2 rounded-xl border border-line/10 bg-sunken/40 px-3 py-2.5">
+          <span className="text-[10px] text-muted">{t("settle.remaining")}</span>
+          <span
+            className={cn(
+              "font-display text-[13px] font-semibold tabular-nums",
+              remaining > 0 ? "text-ink" : "text-jade",
+            )}
+          >
+            {formatMoney(remaining, currency, locale)}
+          </span>
+        </div>
+
+        {pair.pending > 0 && (
+          <p className="flex items-start gap-2 text-[9.5px] leading-relaxed text-faint">
+            <Clock size={11} className="mt-0.5 shrink-0" />
+            {t("settle.pendingHint")}
+          </p>
+        )}
+
         <Field label={t("settle.note")} hint={t("common.optional")}>
           <input
             className="field"

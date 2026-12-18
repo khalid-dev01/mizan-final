@@ -120,6 +120,7 @@ export interface EnablePushResult {
   subscription?: PushSubscription;
 }
 
+
 /** Asks for notification permission and subscribes this device. */
 export async function enablePush(): Promise<EnablePushResult> {
   if (!pushSupported()) return { ok: false, error: "unsupported" };
@@ -164,6 +165,21 @@ export async function enablePush(): Promise<EnablePushResult> {
       return { ok: false, error: "subscribe" };
     }
   }
+}
+
+/**
+ * Links this browser subscription to the signed-in account. Shared by the
+ * Settings toggle and the contextual soft-prompt so both use the same flow.
+ */
+export async function persistPushSubscription(
+  subscription: PushSubscription,
+  userId: string,
+  locale: "en" | "ar",
+): Promise<void> {
+  rememberPushOwner(userId);
+  if (!isCloudConfigured) return;
+  const api = await import("./supabase/api");
+  await api.savePushSubscription(subscriptionPayload(subscription, locale));
 }
 
 /* ------------------------------ device owner ------------------------------ */

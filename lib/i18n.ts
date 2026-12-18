@@ -546,6 +546,12 @@ export const dict = {
   "settle.cancel": { en: "Cancel request", ar: "إلغاء الطلب" },
   "settle.confirmed": { en: "Confirmed", ar: "مؤكدة" },
   "settle.insufficient": { en: "Amount exceeds what is due.", ar: "المبلغ يتجاوز المستحق." },
+  "settle.fullAmount": { en: "Full Amount", ar: "كامل المبلغ" },
+  "settle.remaining": { en: "Remaining after payment", ar: "المتبقي بعد الدفع" },
+  "settle.invalid": { en: "Enter a valid amount.", ar: "أدخل مبلغاً صحيحاً." },
+  "settle.notPositive": { en: "Amount must be greater than zero.", ar: "يجب أن يكون المبلغ أكبر من صفر." },
+  "settle.overpay": { en: "Amount is more than the remaining balance.", ar: "المبلغ أكبر من الرصيد المتبقي." },
+  "settle.pendingHint": { en: "Existing pending requests reduce the maximum you can pay now.", ar: "الطلبات المعلّقة الحالية تقلّل أقصى مبلغ يمكنك دفعه الآن." },
 
   /* ---------------- pin + biometrics ---------------- */
   "pin.title": { en: "MIZAN is locked", ar: "ميزان مقفلة" },
@@ -711,6 +717,41 @@ export const dict = {
   "push.settlementConfirmedBody": {
     en: "{actor} confirmed receipt of {amount} {currency}. The ledger is clear.",
     ar: "أكّد {actor} استلام {amount} {currency}. الدفتر صافٍ.",
+  },
+
+  /* ---------------- smart push permission flow ---------------- */
+  "pushPrompt.title": { en: "Turn on alerts?", ar: "تفعيل التنبيهات؟" },
+  "pushPrompt.body": {
+    en: "Get instant alerts for new shared bills, settlement confirmations and group updates.",
+    ar: "احصل على تنبيهات فورية للفواتير المشتركة الجديدة وتأكيدات التسوية وتحديثات المجموعة.",
+  },
+  "pushPrompt.value1": {
+    en: "Know the moment a roommate logs a new shared expense.",
+    ar: "اعرف فوراً عند إضافة رفيق السكن مصروفاً مشتركاً جديداً.",
+  },
+  "pushPrompt.value2": {
+    en: "Confirm settlement receipts in one tap when money arrives.",
+    ar: "أكّد استلام التسويات بلمسة واحدة عند وصول المال.",
+  },
+  "pushPrompt.value3": {
+    en: "Stay in sync with group alerts even when MIZAN is closed.",
+    ar: "ابقَ على اطلاع بتنبهات المجموعة حتى عند إغلاق ميزان.",
+  },
+  "pushPrompt.note": {
+    en: "You can change this any time in Settings.",
+    ar: "يمكنك تغيير ذلك في أي وقت من الإعدادات.",
+  },
+  "pushPrompt.enable": { en: "Enable Notifications", ar: "تفعيل الإشعارات" },
+  "pushPrompt.notNow": { en: "Not Now", ar: "لاحقاً" },
+  "pushPrompt.iosTitle": { en: "Add MIZAN to your Home Screen", ar: "أضف ميزان إلى الشاشة الرئيسية" },
+  "pushPrompt.iosBody": {
+    en: "On iPhone and iPad, notifications unlock only for the installed app. Tap Share, then Add to Home Screen.",
+    ar: "على الآيفون والآيباد، تُفتح الإشعارات فقط للتطبيق المثبَّت. اضغط مشاركة ثم أضف إلى الشاشة الرئيسية.",
+  },
+  "pushPrompt.deniedTitle": { en: "Notifications are blocked", ar: "الإشعارات محجوبة" },
+  "pushPrompt.deniedBody": {
+    en: "Open this site's settings in your browser, allow notifications for MIZAN, then come back here.",
+    ar: "افتح إعدادات هذا الموقع في المتصفح، واسمح بالإشعارات لميزان، ثم عد إلى هنا.",
   },
 
   /* ---------------- toasts ---------------- */

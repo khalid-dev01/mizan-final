@@ -856,7 +856,14 @@ export async function insertSettlement(settlement: Settlement): Promise<void> {
     status: "pending",
     note: settlement.note,
   });
-  if (error) fail(error, "Could not mark the settlement as paid");
+  if (error) {
+    if (error.message.includes("MZN_SETTLEMENT_OVERPAY")) {
+      throw new CloudError(
+        "Amount is more than the remaining balance. / المبلغ أكبر من الرصيد المتبقي.",
+      );
+    }
+    fail(error, "Could not mark the settlement as paid");
+  }
 }
 
 export async function confirmSettlementRow(id: string): Promise<void> {
