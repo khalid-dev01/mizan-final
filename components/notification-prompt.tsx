@@ -6,6 +6,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Modal } from "@/components/ui/primitives";
 import {
   notificationEnvironment,
+  notificationsAllowedForSession,
   readPromptDismissal,
   resolveNotificationState,
   shouldShowNotificationPrompt,
@@ -23,7 +24,7 @@ import { useMizanData, useMizanUi } from "@/lib/store";
  */
 export function NotificationPrompt() {
   const { state, hydrated, cloudMode, locale } = useMizanData();
-  const { t, toast } = useMizanUi();
+  const { t, toast, pinUnlocked } = useMizanUi();
   const pathname = usePathname();
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -34,9 +35,18 @@ export function NotificationPrompt() {
     state.session.signedIn &&
     state.session.mode === "cloud" &&
     state.profile.onboarded;
+  // Never show over the PIN lock screen; wait until the workspace is unlocked.
+  const pinLocked = state.profile.pinEnabled && !pinUnlocked;
+  const canPrompt = notificationsAllowedForSession({
+    signedInCloud: isRealUser,
+    pinLocked,
+  });
 
   useEffect(() => {
-    if (!isRealUser) return;
+    if (!canPrompt) {
+      if (pinLocked) setOpen(false);
+      return;
+    }
     // High-intent moments: the hub shortly after entry, or a shared space.
     const onHub = pathname === "/hub";
     const onSpace = pathname.startsWith("/groups");
@@ -56,7 +66,7 @@ export function NotificationPrompt() {
     return () => {
       if (timer !== undefined) window.clearTimeout(timer);
     };
-  }, [isRealUser, pathname]);
+  }, [canPrompt, pathname, pinLocked]);
 
   const dismiss = useCallback(() => {
     writePromptDismissal();
@@ -96,11 +106,11 @@ export function NotificationPrompt() {
     }
   };
 
-  if (!open) return null;
+  if (!open || !canPrompt) return null;
 
   return (
     <Modal
-      open={open}
+      open={open && canPrompt}
       onClose={dismiss}
       title={t("pushPrompt.title")}
       description={t("pushPrompt.body")}

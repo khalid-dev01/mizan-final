@@ -21,6 +21,7 @@ import { Sparkline } from "@/components/ui/charts";
 import { AnimatedMoney, FadeIn, StaggerItem, StaggerList } from "@/components/ui/motion";
 import { Avatar, Badge, CategoryIcon, EmptyState, ProgressBar } from "@/components/ui/primitives";
 import { budgetProgress, round2 } from "@/lib/finance";
+import { canViewExpense, isGroupAdmin } from "@/lib/privacy";
 import { formatMonth, formatMoney, percent, timeAgo } from "@/lib/format";
 import { useMizan } from "@/lib/store";
 import { categoryMeta, type CurrencyCode } from "@/lib/types";
@@ -138,7 +139,10 @@ export default function HubPage() {
       state.personal.map((txn) => txn.groupExpenseId).filter((id): id is string => Boolean(id)),
     );
     const groupExpenses = state.expenses
-      .filter((expense) => myGroups.some((group) => group.id === expense.groupId))
+      .filter((expense) => {
+        const group = myGroups.find((g) => g.id === expense.groupId);
+        return Boolean(group) && canViewExpense(expense, me.id, isGroupAdmin(group, me.id));
+      })
       .filter((expense) => !mirrored.has(expense.id))
       .slice(0, 4)
       .map((expense) => {

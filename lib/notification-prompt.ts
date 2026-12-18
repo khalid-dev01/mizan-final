@@ -48,6 +48,14 @@ export function resolveNotificationState(env: NotificationEnvironment): Notifica
   return "default";
 }
 
+/** Prompt only real signed-in cloud sessions, and never while the PIN lock is closed. */
+export function notificationsAllowedForSession(input: {
+  signedInCloud: boolean;
+  pinLocked: boolean;
+}): boolean {
+  return input.signedInCloud && !input.pinLocked;
+}
+
 /** True only in the default state and once the dismissal cooldown has passed. */
 export function shouldShowNotificationPrompt(
   state: NotificationPromptState,

@@ -7,6 +7,7 @@ import {
   CircleAlert,
   ImagePlus,
   Info,
+  Lock,
   Paperclip,
   Tag,
   Users,
@@ -18,8 +19,9 @@ import { Avatar, Badge, Field, Switch } from "@/components/ui/primitives";
 import { ceilToTenth, round2, splitEqually } from "@/lib/finance";
 import { categoryLabel, formatMoney } from "@/lib/format";
 import { useMizan } from "@/lib/store";
+import { formatAmountTyping, parseAmountInput } from "@/lib/settlement";
 import { CATEGORIES, CURRENCIES, type CategoryId, type CurrencyCode, type Expense, type Group } from "@/lib/types";
-import { cn, safeNumber } from "@/lib/utils";
+import { cn } from "@/lib/utils";
 
 const todayInput = () => new Date().toISOString().slice(0, 10);
 
@@ -48,7 +50,9 @@ export function GroupExpenseForm({
 
   const [title, setTitle] = useState(expense?.title ?? "");
   const [description, setDescription] = useState(expense?.description ?? "");
-  const [amount, setAmount] = useState(expense ? String(expense.amount) : "");
+  const [amount, setAmount] = useState(
+    expense ? formatAmountTyping(String(expense.amount), group?.currency ?? "EGP") : "",
+  );
   const [category, setCategory] = useState<CategoryId>(expense?.category ?? "groceries");
   const [date, setDate] = useState(expense ? expense.date.slice(0, 10) : todayInput());
   const [paidBy, setPaidBy] = useState(expense?.paidBy ?? me.id);
@@ -56,10 +60,11 @@ export function GroupExpenseForm({
   const [receiptName, setReceiptName] = useState<string | null>(expense?.receiptName ?? null);
   const [receiptFile, setReceiptFile] = useState<File | null>(null);
   const [deductPersonal, setDeductPersonal] = useState(expense?.deductPersonal ?? false);
+  const [isPrivate, setIsPrivate] = useState(expense?.isPrivate ?? false);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [preview, setPreview] = useState<string | null>(null);
 
-  const amountValue = safeNumber(amount);
+  const amountValue = parseAmountInput(amount, group?.currency ?? "EGP");
   const split = useMemo(
     () => splitEqually(amountValue || 0, participants.length ? participants : [paidBy], paidBy),
     [amountValue, participants, paidBy],
@@ -119,6 +124,7 @@ export function GroupExpenseForm({
       receiptName,
       receiptFile,
       deductPersonal: deductPersonal && paidBy === me.id,
+      isPrivate,
     };
 
     const result = editing && expense ? updateExpense(expense.id, payload) : addExpense(payload);
@@ -180,10 +186,10 @@ export function GroupExpenseForm({
           <div className="relative">
             <input
               className="field pe-12 text-end font-display text-base font-semibold tabular-nums"
-              inputMode="decimal"
+              inputMode={group.currency === "RWF" ? "numeric" : "decimal"}
               value={amount}
-              onChange={(event) => setAmount(event.target.value.replace(/[^\d.]/g, ""))}
-              placeholder="0.00"
+              onChange={(event) => setAmount(formatAmountTyping(event.target.value, group.currency))}
+              placeholder={group.currency === "RWF" ? "0" : "0.00"}
               dir="ltr"
             />
             <span className="pointer-events-none absolute inset-y-0 end-3.5 flex items-center text-[10px] font-semibold text-faint">
@@ -403,6 +409,25 @@ export function GroupExpenseForm({
         </div>
       </div>
 
+      <div className="flex items-start justify-between gap-4 rounded-2xl border border-line/10 bg-surface/40 px-3.5 py-3">
+        <div className="flex gap-2.5">
+          <span className="mt-0.5 flex h-8 w-8 items-center justify-center rounded-xl bg-brand/10 text-brand">
+            <Lock size={14} />
+          </span>
+          <div>
+            <p className="text-[11.5px] font-medium text-ink">{t("privacy.privateExpense")}</p>
+            <p className="mt-0.5 text-[10px] leading-relaxed text-faint">
+              {t("privacy.privateExpenseHint")}
+            </p>
+          </div>
+        </div>
+        <Switch
+          checked={isPrivate}
+          onChange={setIsPrivate}
+          label={t("privacy.privateExpense")}
+        />
+      </div>
+
       {isMember && (
         <div className="flex items-start justify-between gap-4 rounded-2xl border border-line/10 bg-surface/40 px-3.5 py-3">
           <div className="flex gap-2.5">
@@ -472,7 +497,7 @@ export function PersonalTxnForm({
   const [date, setDate] = useState(todayInput());
   const [error, setError] = useState("");
 
-  const value = safeNumber(amount);
+  const value = parseAmountInput(amount, currency);
   const options = CATEGORIES.filter((c) =>
     type === "income" ? c.id === "income" || c.id === "settlement" || c.id === "other" : c.id !== "income",
   );
@@ -501,10 +526,10 @@ export function PersonalTxnForm({
         <Field label={t("form.amount")} error={error}>
           <input
             className="field text-end font-display text-lg font-semibold tabular-nums"
-            inputMode="decimal"
+            inputMode={currency === "RWF" ? "numeric" : "decimal"}
             value={amount}
-            onChange={(event) => setAmount(event.target.value.replace(/[^\d.]/g, ""))}
-            placeholder="0.00"
+            onChange={(event) => setAmount(formatAmountTyping(event.target.value, currency))}
+            placeholder={currency === "RWF" ? "0" : "0.00"}
             autoFocus
             dir="ltr"
           />
@@ -513,7 +538,11 @@ export function PersonalTxnForm({
           <select
             className="field appearance-none"
             value={currency}
-            onChange={(event) => setCurrency(event.target.value as CurrencyCode)}
+            onChange={(event) => {
+              const next = event.target.value as CurrencyCode;
+              setCurrency(next);
+              setAmount((prev) => formatAmountTyping(prev, next));
+            }}
           >
             {CURRENCIES.map((c) => (
               <option key={c.code} value={c.code}>

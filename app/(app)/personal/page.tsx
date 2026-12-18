@@ -36,6 +36,7 @@ import {
   percent,
   timeAgo,
 } from "@/lib/format";
+import { formatAmountTyping, parseAmountInput } from "@/lib/settlement";
 import { useMizan } from "@/lib/store";
 import { CATEGORIES, categoryMeta, currencyMeta, CURRENCIES, type CategoryId, type CurrencyCode } from "@/lib/types";
 import { cn, toneHex } from "@/lib/utils";
@@ -708,12 +709,13 @@ function ConverterCard() {
   const [to, setTo] = useState<CurrencyCode>(state.profile.baseCurrency === "USD" ? "EGP" : "USD");
   const [amount, setAmount] = useState("100");
 
-  const numeric = Number.parseFloat(amount) || 0;
+  const numeric = parseAmountInput(amount, from);
   const result = convertMoney(numeric, from, to);
   const rate = rateBetween(from, to, state.fx.rates);
   const lastUpdated = new Date(state.fx.updatedAt);
 
   const swap = () => {
+    setAmount((prev) => formatAmountTyping(prev, to));
     setFrom(to);
     setTo(from);
   };
@@ -744,8 +746,8 @@ function ConverterCard() {
           </div>
           <input
             value={amount}
-            onChange={(event) => setAmount(event.target.value.replace(/[^\d.,]/g, "").replace(",", "."))}
-            inputMode="decimal"
+            onChange={(event) => setAmount(formatAmountTyping(event.target.value, from))}
+            inputMode={from === "RWF" ? "numeric" : "decimal"}
             className="mt-1 w-full bg-transparent font-display text-2xl font-semibold tabular-nums text-ink outline-none"
             dir="ltr"
             aria-label={t("personal.from")}

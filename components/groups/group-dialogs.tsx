@@ -1,6 +1,6 @@
 "use client";
 
-import { Check, Copy, Hash, Search, ShieldCheck, Sparkles, Trash2, Users } from "lucide-react";
+import { Check, Copy, Hash, MessageCircle, Search, ShieldCheck, Sparkles, Trash2, Users } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
 import { Avatar, Badge, Field, Modal, Segmented } from "@/components/ui/primitives";
@@ -12,6 +12,7 @@ import {
   type Group,
   type ReceiptPolicy,
 } from "@/lib/types";
+import { buildInviteShare, copyTextWithFallback } from "@/lib/invite";
 import { cn, normalizeUsername } from "@/lib/utils";
 
 const EMOJIS = ["🏠", "🌊", "🏙️", "🎓", "✈️", "🏕️", "🧑‍🤝‍🧑", "🎉"];
@@ -168,7 +169,15 @@ export function CreateGroupDialog({ open, onClose }: { open: boolean; onClose: (
   );
 }
 
-export function JoinGroupDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
+export function JoinGroupDialog({
+  open,
+  onClose,
+  initialCode = "",
+}: {
+  open: boolean;
+  onClose: () => void;
+  initialCode?: string;
+}) {
   const { t, toast } = useMizanUi();
   const { locale, state, directory } = useMizanData();
   const { joinGroup, createGroup } = useMizanActions();
@@ -177,6 +186,12 @@ export function JoinGroupDialog({ open, onClose }: { open: boolean; onClose: () 
   const [error, setError] = useState("");
   const [query, setQuery] = useState("");
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    setCode(initialCode ? initialCode.toUpperCase() : "");
+    setError("");
+  }, [open, initialCode]);
 
   const me = state.profile;
   const results = directory
@@ -364,6 +379,85 @@ export function InviteUserDialog({
           )}
         </div>
       )}
+    </Modal>
+  );
+}
+
+export function InviteFriendsDialog({
+  group,
+  open,
+  onClose,
+}: {
+  group: Group;
+  open: boolean;
+  onClose: () => void;
+}) {
+  const { t, toast } = useMizanUi();
+  const { locale, state, cloudMode } = useMizanData();
+  const isDemo = state.session.mode !== "cloud" || !cloudMode;
+  const origin = typeof window !== "undefined" ? window.location.origin : "";
+  const share = buildInviteShare({
+    origin,
+    inviteCode: group.inviteCode,
+    groupName: group.name,
+    locale,
+    isDemo,
+  });
+
+  const copy = async () => {
+    const text = share.isDemo ? share.message : share.link;
+    const ok = await copyTextWithFallback(text);
+    toast(ok ? t("group.inviteCopied") : t("group.inviteCopyFailed"), ok ? "info" : "warn");
+  };
+
+  const whatsapp = () => {
+    window.open(share.whatsappUrl, "_blank", "noopener,noreferrer");
+  };
+
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      title={t("group.inviteFriends")}
+      description={t("group.inviteFriendsSub")}
+      size="sm"
+    >
+      <div className="space-y-3">
+        {share.isDemo ? (
+          <p className="rounded-xl border border-amber/20 bg-amber/[0.06] px-3 py-2.5 text-[10px] leading-relaxed text-amber">
+            {t("group.inviteDemoPreview")}
+          </p>
+        ) : (
+          <div className="flex items-center justify-between gap-2 rounded-xl border border-line/10 bg-sunken/40 px-3 py-2.5">
+            <div className="min-w-0">
+              <span className="label">{t("groups.inviteCode")}</span>
+              <p className="mt-0.5 truncate text-[10.5px] text-muted" dir="ltr">
+                {share.link}
+              </p>
+            </div>
+            <InviteCode code={group.inviteCode} />
+          </div>
+        )}
+
+        <div>
+          <span className="label">{t("group.invitePreviewLabel")}</span>
+          <p
+            className="mt-1.5 whitespace-pre-line rounded-xl border border-line/10 bg-sunken/40 px-3 py-2.5 text-[10.5px] leading-relaxed text-muted"
+            dir="auto"
+          >
+            {share.message}
+          </p>
+        </div>
+
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+          <button type="button" onClick={copy} className="btn-ghost py-2.5 text-[11px]">
+            <Copy size={13} /> {t("group.inviteCopyLink")}
+          </button>
+          <button type="button" onClick={whatsapp} className="btn-primary py-2.5 text-[11px]">
+            <MessageCircle size={13} /> {t("group.inviteShareWhatsApp")}
+          </button>
+        </div>
+      </div>
     </Modal>
   );
 }

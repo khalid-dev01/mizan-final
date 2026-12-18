@@ -30,7 +30,7 @@ import { useMemo, useState } from "react";
 import { GroupExpenseForm } from "@/components/expense-form";
 import { ExportMenu } from "@/components/export-menu";
 import { GroupAlertsCard } from "@/components/groups/group-alerts-card";
-import { GroupSettingsDialog, InviteCode } from "@/components/groups/group-dialogs";
+import { GroupSettingsDialog, InviteCode, InviteFriendsDialog } from "@/components/groups/group-dialogs";
 import { AnimatedMoney } from "@/components/ui/motion";
 import {
   Avatar,
@@ -45,10 +45,16 @@ import {
 } from "@/components/ui/primitives";
 import { debtReason, pairwiseBalances, round2 } from "@/lib/finance";
 import {
+  canViewAuditEntry,
+  canViewExpense,
+  canViewSettlement,
+  settlementDefaultPrivate,
+} from "@/lib/privacy";
+import {
   formatAmountInput,
+  formatAmountTyping,
+  parseAmountInput,
   payableForPair,
-  roundCurrency,
-  sanitizeAmountInput,
   validateSettlementAmount,
 } from "@/lib/settlement";
 import { exportGroupCSV, exportGroupPDF } from "@/lib/export";
@@ -89,6 +95,7 @@ export default function GroupPage() {
   const [editing, setEditing] = useState<Expense | null>(null);
   const [settleTarget, setSettleTarget] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [inviteOpen, setInviteOpen] = useState(false);
   const [auditFilter, setAuditFilter] = useState<"all" | "expense" | "settlement" | "member">("all");
 
   if (!group) {
@@ -127,11 +134,19 @@ export default function GroupPage() {
   /** The full ledger is admin-only unless the admin shares it with the space. */
   const canSeeLedger = isAdmin || Boolean(group.publicBalances);
 
+  // Private records of other members never reach this viewer's lists, totals,
+  // direct transfers or exports (cloud RLS also filters them server-side).
   const expenses = state.expenses
-    .filter((expense) => expense.groupId === group.id)
+    .filter(
+      (expense) =>
+        expense.groupId === group.id && canViewExpense(expense, me.id, isAdmin),
+    )
     .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
   const settlements = state.settlements
-    .filter((settlement) => settlement.groupId === group.id)
+    .filter(
+      (settlement) =>
+        settlement.groupId === group.id && canViewSettlement(settlement, me.id, isAdmin),
+    )
     .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
   const balances = groupBalances(group.id);
   const transfers = pairwiseBalances(expenses, settlements);
@@ -157,6 +172,7 @@ export default function GroupPage() {
 
   const audit = state.audit
     .filter((entry) => entry.groupId === group.id)
+    .filter((entry) => canViewAuditEntry(entry, me.id, isAdmin, state.expenses, state.settlements))
     .filter((entry) => (auditFilter === "all" ? true : entry.entity === auditFilter))
     .sort((a, b) => new Date(b.at).getTime() - new Date(a.at).getTime());
 
@@ -224,7 +240,15 @@ export default function GroupPage() {
             </div>
           </div>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setInviteOpen(true)}
+            className="btn-ghost py-2 text-[11px]"
+          >
+            <UserPlus size={13} />
+            {t("group.inviteFriends")}
+          </button>
           {isAdmin && (
             <button
               type="button"
@@ -251,6 +275,12 @@ export default function GroupPage() {
           onClose={() => setSettingsOpen(false)}
         />
       )}
+
+      <InviteFriendsDialog
+        group={group}
+        open={inviteOpen}
+        onClose={() => setInviteOpen(false)}
+      />
 
       {/* position */}
       <div className="grid grid-cols-3 gap-2.5">
@@ -302,8 +332,9 @@ export default function GroupPage() {
               <div className="flex min-w-0 items-center gap-2.5">
                 <Avatar name={memberName(settlement.from)} tone={group.members.find((m) => m.userId === settlement.from)?.avatarTone} size="sm" />
                 <div className="min-w-0">
-                  <p className="text-[11.5px] font-semibold text-ink">
+                  <p className="flex flex-wrap items-center gap-1.5 text-[11.5px] font-semibold text-ink">
                     {t("settle.incomingTitle", { name: memberName(settlement.from) })}
+                    {settlement.isPrivate && <PrivateBadge />}
                   </p>
                   <p className="truncate text-[10px] text-muted">
                     {t("settle.incomingBody", {
@@ -340,12 +371,13 @@ export default function GroupPage() {
               key={settlement.id}
               className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-line/10 bg-sunken/40 px-4 py-2.5"
             >
-              <p className="flex items-center gap-2 text-[10.5px] text-muted">
+              <p className="flex flex-wrap items-center gap-2 text-[10.5px] text-muted">
                 <Clock size={11} className="text-amber" />
                 {t("group.pendingOut", { name: memberName(settlement.to) })} ·{" "}
                 <span className="font-semibold text-ink">
                   {formatMoney(settlement.amount, group.currency, locale)}
                 </span>
+                {settlement.isPrivate && <PrivateBadge />}
               </p>
               <div className="flex items-center gap-2">
                 <span className="text-[9px] uppercase tracking-wide text-faint">
@@ -736,9 +768,18 @@ export default function GroupPage() {
       {tab === "members" && (
         <div className="grid grid-cols-1 gap-3.5 xl:grid-cols-12">
           <section className="card p-5 xl:col-span-7">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="font-display text-[14px] font-semibold text-ink">{t("group.membersTitle")}</h2>
-              <span className="text-[10px] text-faint">{t("groups.memberCount", { n: group.members.length })}</span>
+              <div className="flex items-center gap-2">
+                <span className="text-[10px] text-faint">{t("groups.memberCount", { n: group.members.length })}</span>
+                <button
+                  type="button"
+                  onClick={() => setInviteOpen(true)}
+                  className="btn-ghost px-2.5 py-1 text-[10px]"
+                >
+                  <UserPlus size={11} /> {t("group.inviteFriends")}
+                </button>
+              </div>
             </div>
             <ul className="mt-3 space-y-2">
               {group.members.map((member) => {
@@ -1037,6 +1078,18 @@ export default function GroupPage() {
 
 /* --------------------------------- rows ------------------------------------ */
 
+function PrivateBadge() {
+  const { t } = useMizan();
+  return (
+    <span
+      title={t("privacy.private")}
+      className="inline-flex shrink-0 items-center gap-1 rounded-full border border-violet/25 bg-violet/10 px-1.5 py-0.5 text-[8.5px] font-semibold text-violet"
+    >
+      <Lock size={8} /> {t("privacy.private")}
+    </span>
+  );
+}
+
 function ExpenseRow({
   expense,
   myId,
@@ -1128,6 +1181,7 @@ function ExpenseRow({
         </div>
       </div>
       <div className="flex shrink-0 flex-col items-end gap-1">
+        {expense.isPrivate && <PrivateBadge />}
         <p className="font-display text-[13px] font-semibold tabular-nums text-ink">
           {formatMoney(expense.amount, expense.currency, locale)}
         </p>
@@ -1175,9 +1229,12 @@ function SettlementRow({
         <Avatar name={memberName(settlement.to)} tone={tone(settlement.to)} size="xs" />
       </div>
       <div className="min-w-0 flex-1">
-        <p className="truncate text-[10.5px] font-medium text-ink">
-          {settlement.from === meId ? t("common.you") : memberName(settlement.from)} →{" "}
-          {settlement.to === meId ? t("common.you") : memberName(settlement.to)}
+        <p className="flex flex-wrap items-center gap-1.5 text-[10.5px] font-medium text-ink">
+          <span className="truncate">
+            {settlement.from === meId ? t("common.you") : memberName(settlement.from)} →{" "}
+            {settlement.to === meId ? t("common.you") : memberName(settlement.to)}
+          </span>
+          {settlement.isPrivate && <PrivateBadge />}
         </p>
         <p className="truncate text-[9px] text-faint">
           {settlement.note || formatDate(settlement.createdAt, locale)} · {timeAgo(settlement.createdAt, locale)}
@@ -1352,30 +1409,65 @@ function SettleModal({
   const group = state.groups.find((candidate) => candidate.id === groupId);
   const creditor = group?.members.find((member) => member.userId === creditorId);
 
-  // Confirmed debt between this pair, minus pending outgoing requests: the new
-  // partial settlement can never push the pair past what is actually owed.
-  const pair = useMemo(
+  const viewerIsAdmin = Boolean(
+    group?.members.some((member) => member.userId === state.profile.id && member.role === "admin"),
+  );
+  // Only visible records feed the payable balance, so a private debt cannot
+  // leak into another member's suggested settlement.
+  const visible = useMemo(
+    () => ({
+      expenses: state.expenses.filter(
+        (expense) =>
+          expense.groupId === groupId && canViewExpense(expense, state.profile.id, viewerIsAdmin),
+      ),
+      settlements: state.settlements.filter(
+        (settlement) =>
+          settlement.groupId === groupId &&
+          canViewSettlement(settlement, state.profile.id, viewerIsAdmin),
+      ),
+    }),
+    [groupId, state.expenses, state.profile.id, state.settlements, viewerIsAdmin],
+  );
+
+  const defaultPrivate = useMemo(
     () =>
-      payableForPair({
-        expenses: state.expenses.filter((expense) => expense.groupId === groupId),
-        settlements: state.settlements.filter((settlement) => settlement.groupId === groupId),
+      settlementDefaultPrivate({
+        expenses: visible.expenses,
+        settlements: visible.settlements,
         from: state.profile.id,
         to: creditorId,
       }),
-    [creditorId, groupId, state.expenses, state.profile.id, state.settlements],
+    [creditorId, state.profile.id, visible],
+  );
+  const [isPrivate, setIsPrivate] = useState(defaultPrivate);
+
+  // Confirmed debt between this pair (direct or simplified), minus pending
+  // outgoing requests. Public settlements use public records only; private ones
+  // use the viewer-visible records (mirrors settlements_before_write()).
+  const pair = useMemo(
+    () =>
+      payableForPair({
+        expenses: visible.expenses,
+        settlements: visible.settlements,
+        from: state.profile.id,
+        to: creditorId,
+        isPrivate,
+      }),
+    [creditorId, isPrivate, state.profile.id, visible],
   );
 
-  const [amount, setAmount] = useState(() => formatAmountInput(pair.payable, currency));
+  const [amount, setAmount] = useState(() =>
+    formatAmountTyping(formatAmountInput(pair.payable, currency), currency),
+  );
   const [note, setNote] = useState("");
   const [error, setError] = useState("");
 
-  const numeric = Number(amount);
-  const entered = Number.isFinite(numeric) && numeric > 0 ? roundCurrency(numeric, currency) : 0;
+  const entered = parseAmountInput(amount, currency);
   // What remains owed after this payment (the still-pending part stays visible).
   const remaining = Math.max(0, round2(pair.owed - entered));
 
   const resetFullAmount = () => {
-    setAmount(formatAmountInput(pair.payable, currency));
+    setAmount(formatAmountTyping(formatAmountInput(pair.payable, currency), currency));
     setError("");
   };
 
@@ -1397,6 +1489,7 @@ function SettleModal({
       to: creditorId,
       amount: checked.amount,
       note,
+      isPrivate,
     });
     if (!result.ok) {
       setError(t(result.reason === "overpay" ? "settle.overpay" : "settle.notPositive"));
@@ -1446,7 +1539,7 @@ function SettleModal({
                 inputMode={currency === "RWF" ? "numeric" : "decimal"}
                 value={amount}
                 onChange={(event) => {
-                  setAmount(sanitizeAmountInput(event.target.value, currency));
+                  setAmount(formatAmountTyping(event.target.value, currency));
                   setError("");
                 }}
                 dir="ltr"
@@ -1484,6 +1577,25 @@ function SettleModal({
             {t("settle.pendingHint")}
           </p>
         )}
+
+        <div className="flex items-start justify-between gap-3 rounded-2xl border border-line/10 bg-sunken/40 px-3 py-2.5">
+          <div className="flex min-w-0 items-start gap-2">
+            <Lock size={12} className="mt-0.5 shrink-0 text-muted" />
+            <div className="min-w-0">
+              <p className="text-[10.5px] font-medium text-ink">
+                {t("privacy.privateSettlement")}
+              </p>
+              <p className="mt-0.5 text-[9.5px] leading-relaxed text-faint">
+                {t("privacy.privateSettlementHint")}
+              </p>
+            </div>
+          </div>
+          <Switch
+            checked={isPrivate}
+            onChange={setIsPrivate}
+            label={t("privacy.privateSettlement")}
+          />
+        </div>
 
         <Field label={t("settle.note")} hint={t("common.optional")}>
           <input

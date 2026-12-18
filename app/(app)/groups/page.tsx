@@ -8,6 +8,7 @@ import { CreateGroupDialog, InviteUserDialog, JoinGroupDialog } from "@/componen
 import { StaggerItem, StaggerList } from "@/components/ui/motion";
 import { Avatar, Badge, EmptyState } from "@/components/ui/primitives";
 import { round2 } from "@/lib/finance";
+import { canViewExpense, canViewSettlement } from "@/lib/privacy";
 import { formatMoney } from "@/lib/format";
 import { useMizan } from "@/lib/store";
 import type { CurrencyCode, DirectoryUser } from "@/lib/types";
@@ -19,15 +20,23 @@ export default function GroupsPage() {
   const me = state.profile;
   const [createOpen, setCreateOpen] = useState(false);
   const [joinOpen, setJoinOpen] = useState(false);
+  const [joinCode, setJoinCode] = useState("");
   const [query, setQuery] = useState("");
   const [inviteUser, setInviteUser] = useState<DirectoryUser | null>(null);
 
   useEffect(() => {
     const pending = window.sessionStorage.getItem("mizan.pending");
-    if (!pending) return;
-    window.sessionStorage.removeItem("mizan.pending");
-    if (pending === "create") setCreateOpen(true);
-    if (pending === "join") setJoinOpen(true);
+    if (pending) {
+      window.sessionStorage.removeItem("mizan.pending");
+      if (pending === "create") setCreateOpen(true);
+      if (pending === "join") setJoinOpen(true);
+    }
+    // Invite links reuse the existing invite-code join flow: /groups?join=MZN-XXXX
+    const code = new URLSearchParams(window.location.search).get("join")?.trim();
+    if (code) {
+      setJoinCode(code.toUpperCase());
+      setJoinOpen(true);
+    }
   }, []);
 
   const myGroups = useMemo(
@@ -71,7 +80,14 @@ export default function GroupsPage() {
           <p className="mt-1 text-xs text-muted">{t("groups.subtitle")}</p>
         </div>
         <div className="flex items-center gap-2">
-          <button type="button" onClick={() => setJoinOpen(true)} className="btn-ghost py-2 text-[11px]">
+          <button
+            type="button"
+            onClick={() => {
+              setJoinCode("");
+              setJoinOpen(true);
+            }}
+            className="btn-ghost py-2 text-[11px]"
+          >
             <UserRoundPlus size={13} />
             {t("groups.join")}
           </button>
@@ -145,7 +161,14 @@ export default function GroupsPage() {
                 <button type="button" onClick={() => setCreateOpen(true)} className="btn-primary py-2 text-[11px]">
                   <Plus size={12} /> {t("groups.create")}
                 </button>
-                <button type="button" onClick={() => setJoinOpen(true)} className="btn-ghost py-2 text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setJoinCode("");
+                    setJoinOpen(true);
+                  }}
+                  className="btn-ghost py-2 text-[11px]"
+                >
                   {t("groups.join")}
                 </button>
               </div>
@@ -157,12 +180,16 @@ export default function GroupsPage() {
           {myGroups.map((group) => {
             const net = groupBalances(group.id)[me.id] ?? 0;
             const isAdmin = group.members.find((member) => member.userId === me.id)?.role === "admin";
-            const expenses = state.expenses.filter((expense) => expense.groupId === group.id);
+            const expenses = state.expenses.filter(
+              (expense) =>
+                expense.groupId === group.id && canViewExpense(expense, me.id, isAdmin),
+            );
             const last = [...expenses].sort((a, b) => b.date.localeCompare(a.date))[0];
             const pendingCount = state.settlements.filter(
               (settlement) =>
                 settlement.groupId === group.id &&
                 settlement.status === "pending" &&
+                canViewSettlement(settlement, me.id, isAdmin) &&
                 (settlement.from === me.id || settlement.to === me.id),
             ).length;
 
@@ -301,7 +328,7 @@ export default function GroupsPage() {
       </section>
 
       <CreateGroupDialog open={createOpen} onClose={() => setCreateOpen(false)} />
-      <JoinGroupDialog open={joinOpen} onClose={() => setJoinOpen(false)} />
+      <JoinGroupDialog open={joinOpen} onClose={() => setJoinOpen(false)} initialCode={joinCode} />
       <InviteUserDialog user={inviteUser} onClose={() => setInviteUser(null)} />
     </div>
   );

@@ -14,6 +14,7 @@ import type { BiometricRecord } from "./biometrics";
 import { fetchLiveRates, convert, SEED_RATES } from "./currency";
 import { computeBalances, openBalanceFor, round2, splitEqually } from "./finance";
 import { payableForPair, validateSettlementAmount } from "./settlement";
+import { visibleRecordsForGroup } from "./privacy";
 import { detachPushDevice, sendGroupPush } from "./push";
 import { translate, type TKey } from "./i18n";
 import { createDemoData, createSeedData, DIRECTORY, ME, type MizanData } from "./seed";
@@ -98,6 +99,8 @@ export interface NewExpenseInput {
   date: string;
   receiptName: string | null;
   deductPersonal: boolean;
+  /** Visible only to the creator, payer, split participants and space admins. */
+  isPrivate?: boolean;
   /** Only uploaded in cloud mode; demo keeps the filename locally. */
   receiptFile?: File | null;
 }
@@ -214,7 +217,7 @@ export interface MizanContextValue {
   setMemberRole: (groupId: string, userId: string, role: MemberRole) => Promise<ActionResult>;
   /** Admins only: delete the space when every net balance is zero. */
   deleteGroup: (groupId: string) => Promise<ActionResult>;
-  requestSettlement: (input: { groupId: string; from: string; to: string; amount: number; note: string }) => ActionResult;
+  requestSettlement: (input: { groupId: string; from: string; to: string; amount: number; note: string; isPrivate?: boolean }) => ActionResult;
   confirmSettlement: (id: string) => void;
   declineSettlement: (id: string) => void;
   /** The sender withdraws their own pending request. */
@@ -1094,11 +1097,17 @@ export function MizanProvider({ children }: { children: ReactNode }) {
   /* ------------------------------ group balances ------------------------------ */
   const groupBalances = useCallback<MizanContextValue["groupBalances"]>(
     (groupId) => {
-      const expenses = state.expenses.filter((e) => e.groupId === groupId);
-      const settlements = state.settlements.filter((s) => s.groupId === groupId);
-      return computeBalances(expenses, settlements);
+      // Private records of other members never affect this viewer's totals.
+      const group = state.groups.find((row) => row.id === groupId);
+      const visible = visibleRecordsForGroup(
+        group,
+        state.expenses,
+        state.settlements,
+        state.profile.id,
+      );
+      return computeBalances(visible.expenses, visible.settlements);
     },
-    [state.expenses, state.settlements],
+    [state.expenses, state.groups, state.profile.id, state.settlements],
   );
 
   // Wallets never convert: each currency keeps its own running balance.
@@ -1164,6 +1173,7 @@ export function MizanProvider({ children }: { children: ReactNode }) {
         editedAt: null,
         editCount: 0,
         deductPersonal: input.deductPersonal,
+        isPrivate: Boolean(input.isPrivate),
       };
 
       const mirror = buildPersonalMirror(state, expense, null);
@@ -1222,6 +1232,7 @@ export function MizanProvider({ children }: { children: ReactNode }) {
           receiptName: input.receiptName,
           receiptPath,
           deductPersonal: expense.deductPersonal,
+          isPrivate: expense.isPrivate,
         });
         await api.saveMirror(mirror, state.profile.baseCurrency, id);
         // External Web Push to the other members' devices (best effort).
@@ -1276,6 +1287,7 @@ export function MizanProvider({ children }: { children: ReactNode }) {
           : null,
         receiptPath: input.receiptName ? existing.receiptPath ?? null : null,
         deductPersonal: input.deductPersonal,
+        isPrivate: Boolean(input.isPrivate),
         editedAt: new Date().toISOString(),
         editCount: existing.editCount + 1,
       };
@@ -1349,6 +1361,7 @@ export function MizanProvider({ children }: { children: ReactNode }) {
           receiptName: input.receiptName,
           receiptPath,
           deductPersonal: updated.deductPersonal,
+          isPrivate: updated.isPrivate,
         });
         await api.saveMirror(mirror, state.profile.baseCurrency, existing.id);
       });
@@ -1627,8 +1640,9 @@ export function MizanProvider({ children }: { children: ReactNode }) {
       const target = group.members.find((m) => m.userId === userId);
       if (!target || target.role === "admin") return { ok: false, reason: "admin" };
 
-      const expenses = state.expenses.filter((e) => e.groupId === groupId);
-      const settlements = state.settlements.filter((s) => s.groupId === groupId);
+      const visible = visibleRecordsForGroup(group, state.expenses, state.settlements, state.profile.id);
+      const expenses = visible.expenses;
+      const settlements = visible.settlements;
       const net = computeBalances(expenses, settlements)[userId] ?? 0;
       const pending = settlements.some(
         (s) => s.status === "pending" && (s.from === userId || s.to === userId),
@@ -1856,8 +1870,9 @@ export function MizanProvider({ children }: { children: ReactNode }) {
       if (me?.role !== "admin") return { ok: false, reason: "admin" };
 
       // A space can only go when it is fully settled.
-      const expenses = state.expenses.filter((e) => e.groupId === groupId);
-      const settlements = state.settlements.filter((s) => s.groupId === groupId);
+      const visible = visibleRecordsForGroup(group, state.expenses, state.settlements, state.profile.id);
+      const expenses = visible.expenses;
+      const settlements = visible.settlements;
       const balances = computeBalances(expenses, settlements);
       if (Object.values(balances).some((net) => Math.abs(net) > 0.005)) {
         return { ok: false, reason: "balances" };
@@ -1909,13 +1924,21 @@ export function MizanProvider({ children }: { children: ReactNode }) {
     (input) => {
       const group = state.groups.find((g) => g.id === input.groupId);
       if (!group) return { ok: false, reason: "not-found" };
-      // Validate against confirmed debt minus pending outgoing requests so two
-      // overlapping partial settlements can never exceed what is owed.
+      // Validate against the visible confirmed debt (direct or simplified)
+      // minus pending outgoing requests so two overlapping partial settlements
+      // can never exceed what is owed.
+      const visible = visibleRecordsForGroup(
+        group,
+        state.expenses,
+        state.settlements,
+        state.profile.id,
+      );
       const { payable } = payableForPair({
-        expenses: state.expenses.filter((expense) => expense.groupId === input.groupId),
-        settlements: state.settlements.filter((settlement) => settlement.groupId === input.groupId),
+        expenses: visible.expenses,
+        settlements: visible.settlements,
         from: input.from,
         to: input.to,
+        isPrivate: Boolean(input.isPrivate),
       });
       const checked = validateSettlementAmount({
         amount: input.amount,
@@ -1937,6 +1960,7 @@ export function MizanProvider({ children }: { children: ReactNode }) {
         note: input.note.trim(),
         createdAt: new Date().toISOString(),
         confirmedAt: null,
+        isPrivate: Boolean(input.isPrivate),
       };
       setState((prev) => ({
         ...prev,
@@ -2192,11 +2216,8 @@ export function MizanProvider({ children }: { children: ReactNode }) {
         return { ok: false, reason: "pending" };
       }
       for (const group of mineGroups) {
-        const check = openBalanceFor(
-          uid,
-          state.expenses.filter((row) => row.groupId === group.id),
-          state.settlements.filter((row) => row.groupId === group.id),
-        );
+        const visible = visibleRecordsForGroup(group, state.expenses, state.settlements, uid);
+        const check = openBalanceFor(uid, visible.expenses, visible.settlements);
         if (check.open) return { ok: false, reason: "balance" };
       }
       try {

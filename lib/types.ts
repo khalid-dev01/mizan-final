@@ -154,6 +154,8 @@ export interface Expense {
   editCount: number;
   /** mirrored into the payer's private wallet */
   deductPersonal: boolean;
+  /** visible only to the creator, payer, split participants and space admins */
+  isPrivate?: boolean;
 }
 
 export type SettlementStatus = "pending" | "confirmed" | "declined";
@@ -169,6 +171,8 @@ export interface Settlement {
   note: string;
   createdAt: string;
   confirmedAt: string | null;
+  /** visible only to the two parties and space admins */
+  isPrivate?: boolean;
 }
 
 export type AuditEntity = "expense" | "settlement" | "member" | "settings";

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   NOTIFICATION_PROMPT_COOLDOWN_MS,
   NOTIFICATION_PROMPT_STORAGE_KEY,
+  notificationsAllowedForSession,
   readPromptDismissal,
   resolveNotificationState,
   shouldShowNotificationPrompt,
@@ -110,5 +111,13 @@ describe("shouldShowNotificationPrompt", () => {
     expect(readPromptDismissal(storage)).toBeNull();
     expect(readPromptDismissal(null)).toBeNull();
     writePromptDismissal(null, 999);
+  });
+});
+
+describe("notificationsAllowedForSession (PIN lock check)", () => {
+  it("never allows the prompt while the PIN lock screen is closed", () => {
+    expect(notificationsAllowedForSession({ signedInCloud: true, pinLocked: true })).toBe(false);
+    expect(notificationsAllowedForSession({ signedInCloud: true, pinLocked: false })).toBe(true);
+    expect(notificationsAllowedForSession({ signedInCloud: false, pinLocked: false })).toBe(false);
   });
 });

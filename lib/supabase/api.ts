@@ -102,6 +102,7 @@ interface ExpenseRow {
   created_by: string;
   edited_at: string | null;
   edit_count: number;
+  is_private?: boolean | null;
   expense_shares: ShareRow[] | null;
 }
 
@@ -116,6 +117,7 @@ export interface SettlementRow {
   note: string;
   created_at: string;
   confirmed_at: string | null;
+  is_private?: boolean | null;
 }
 
 export interface PersonalRow {
@@ -337,6 +339,7 @@ function mapExpenseRow(row: ExpenseRow, receiptUrl: string | null): Expense {
     editedAt: row.edited_at,
     editCount: row.edit_count ?? 0,
     deductPersonal: row.deduct_personal,
+    isPrivate: Boolean(row.is_private),
   };
 }
 
@@ -352,6 +355,7 @@ export function mapSettlementRow(row: SettlementRow): Settlement {
     note: row.note,
     createdAt: row.created_at,
     confirmedAt: row.confirmed_at,
+    isPrivate: Boolean(row.is_private),
   };
 }
 
@@ -514,7 +518,7 @@ async function fetchWorkspaceLegacy(
         .select(
           "id,group_id,title,description,category,amount,currency,paid_by,participants,rounding_delta," +
             "receipt_path,receipt_name,deduct_personal,expense_date,created_at,created_by,edited_at,edit_count," +
-            "expense_shares(user_id,amount)",
+            "is_private,expense_shares(user_id,amount)",
         )
         .order("expense_date", { ascending: false })
         .limit(limits.expenses),
@@ -648,6 +652,7 @@ export interface ExpenseWrite {
   receiptName: string | null;
   receiptPath: string | null;
   deductPersonal: boolean;
+  isPrivate?: boolean;
 }
 
 export async function uploadReceipt(file: File, groupId: string, expenseId: string): Promise<string> {
@@ -678,6 +683,7 @@ export async function insertExpense(write: ExpenseWrite): Promise<void> {
     deduct_personal: write.deductPersonal,
     expense_date: write.date.slice(0, 10),
     created_by: me.id,
+    is_private: Boolean(write.isPrivate),
   });
   if (error) fail(error, "Could not save the bill");
 }
@@ -696,6 +702,7 @@ export async function updateExpenseRow(id: string, write: Omit<ExpenseWrite, "id
       receipt_name: write.receiptName,
       deduct_personal: write.deductPersonal,
       expense_date: write.date.slice(0, 10),
+      is_private: Boolean(write.isPrivate),
     })
     .eq("id", id);
   if (error) fail(error, "Could not save your changes");
@@ -855,6 +862,7 @@ export async function insertSettlement(settlement: Settlement): Promise<void> {
     currency: settlement.currency,
     status: "pending",
     note: settlement.note,
+    is_private: Boolean(settlement.isPrivate),
   });
   if (error) {
     if (error.message.includes("MZN_SETTLEMENT_OVERPAY")) {

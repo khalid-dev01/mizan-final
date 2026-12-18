@@ -3,11 +3,16 @@ import { NextResponse } from "next/server";
 import webpush from "web-push";
 import crypto from "node:crypto";
 import { translate, type TKey } from "@/lib/i18n";
+import { canViewPrivateRecord, notificationRecipients } from "@/lib/privacy";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 const respond = (status: number, body: Record<string, unknown>) => NextResponse.json(body, { status });
+
+// Missing rows, rows in another space and private rows hidden from the caller
+// all return this exact response so a private record's existence never leaks.
+const RECORD_NOT_FOUND = { error: "Record not found." } as const;
 
 const KINDS = new Set(["expense.created", "settlement.requested", "settlement.confirmed"]);
 
@@ -100,17 +105,18 @@ export async function POST(request: Request) {
   try {
     const { data: membership, error: memberError } = await admin
       .from("group_members")
-      .select("user_id,status")
+      .select("user_id,role,status")
       .eq("group_id", groupId)
       .eq("user_id", user.id)
       .maybeSingle();
     if (memberError) throw memberError;
     if (!membership) return respond(403, { error: "You are not a member of this space." });
+    const callerIsAdmin = (membership as { role?: string }).role === "admin";
 
     const [{ data: group }, { data: me }, { data: memberRows, error: membersError }] = await Promise.all([
       admin.from("groups").select("id,name").eq("id", groupId).maybeSingle(),
       admin.from("profiles").select("display_name").eq("id", user.id).maybeSingle(),
-      admin.from("group_members").select("user_id,status").eq("group_id", groupId),
+      admin.from("group_members").select("user_id,role,status").eq("group_id", groupId),
     ]);
     if (membersError) throw membersError;
     if (!group) return respond(404, { error: "That space no longer exists." });
@@ -161,17 +167,32 @@ export async function POST(request: Request) {
     let amountStr = "";
     let currency = typeof body.currency === "string" && body.currency ? body.currency : "";
     let actor = (me?.display_name as string | undefined) ?? "Member";
+    let isPrivate = false;
+    let involved: string[] = [];
 
     if (entityType === "expense") {
       const { data: expense, error: expErr } = await admin
         .from("expenses")
-        .select("id,group_id,title,amount,currency,created_by")
+        .select("id,group_id,title,amount,currency,created_by,is_private,paid_by,participants")
         .eq("id", entityId)
         .maybeSingle();
       if (expErr) throw expErr;
-      if (!expense) return respond(404, { error: "Record not found." });
+      if (!expense) return respond(404, RECORD_NOT_FOUND);
       if ((expense as { group_id: string }).group_id !== groupId) {
-        return respond(404, { error: "Record not found." });
+        return respond(404, RECORD_NOT_FOUND);
+      }
+      const exp = expense as {
+        is_private?: boolean | null;
+        created_by?: string;
+        paid_by?: string;
+        participants?: string[] | null;
+      };
+      isPrivate = Boolean(exp.is_private);
+      involved = [exp.created_by, exp.paid_by, ...(exp.participants ?? [])].filter(
+        (id): id is string => Boolean(id),
+      );
+      if (!canViewPrivateRecord(user.id, callerIsAdmin, isPrivate, involved)) {
+        return respond(404, RECORD_NOT_FOUND);
       }
       billTitle = (expense as { title: string }).title?.trim().slice(0, 80) || "—";
       const amt = (expense as { amount: number | string }).amount;
@@ -188,13 +209,23 @@ export async function POST(request: Request) {
     } else {
       const { data: settlement, error: setErr } = await admin
         .from("settlements")
-        .select("id,group_id,amount,currency,from_user,to_user,status")
+        .select("id,group_id,amount,currency,from_user,to_user,status,is_private")
         .eq("id", entityId)
         .maybeSingle();
       if (setErr) throw setErr;
-      if (!settlement) return respond(404, { error: "Record not found." });
+      if (!settlement) return respond(404, RECORD_NOT_FOUND);
       if ((settlement as { group_id: string }).group_id !== groupId) {
-        return respond(404, { error: "Record not found." });
+        return respond(404, RECORD_NOT_FOUND);
+      }
+      const st = settlement as {
+        is_private?: boolean | null;
+        from_user?: string;
+        to_user?: string;
+      };
+      isPrivate = Boolean(st.is_private);
+      involved = [st.from_user, st.to_user].filter((id): id is string => Boolean(id));
+      if (!canViewPrivateRecord(user.id, callerIsAdmin, isPrivate, involved)) {
+        return respond(404, RECORD_NOT_FOUND);
       }
       const amt = (settlement as { amount: number | string }).amount;
       const num = typeof amt === "number" ? amt : Number(amt);
@@ -226,10 +257,31 @@ export async function POST(request: Request) {
           ? body.settlementId.trim()
           : null;
 
-    const recipientIds = (memberRows ?? [])
-      .filter((row: { user_id: string; status: string }) => row.status === "active")
-      .map((row: { user_id: string }) => row.user_id)
-      .filter((id: string) => id !== user.id && (!target || id === target));
+    const members = ((memberRows ?? []) as { user_id: string; role: string; status: string }[]).map(
+      (row) => ({
+        userId: row.user_id,
+        role: row.role === "admin" ? ("admin" as const) : ("member" as const),
+        status: row.status === "paused" ? ("paused" as const) : ("active" as const),
+      }),
+    );
+
+    // Private records notify only involved members and admins, never the group.
+    if (target && isPrivate) {
+      const allowed = members.some(
+        (member) =>
+          member.userId === target &&
+          (member.role === "admin" || involved.includes(member.userId)),
+      );
+      if (!allowed) return respond(404, RECORD_NOT_FOUND);
+    }
+
+    const recipientIds = notificationRecipients({
+      members,
+      actorId: user.id,
+      isPrivate,
+      involved,
+      targetUserId: target,
+    });
 
     if (recipientIds.length === 0) return respond(200, { sent: 0, failed: 0, removed: 0 });
 

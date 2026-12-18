@@ -215,11 +215,11 @@ export function simplifyDebts(balances: Record<string, number>): Transfer[] {
   const debtors = Object.entries(balances)
     .filter(([, v]) => v < -0.004)
     .map(([id, v]) => ({ id, amount: -v }))
-    .sort((a, b) => b.amount - a.amount);
+    .sort((a, b) => b.amount - a.amount || a.id.localeCompare(b.id));
   const creditors = Object.entries(balances)
     .filter(([, v]) => v > 0.004)
     .map(([id, v]) => ({ id, amount: v }))
-    .sort((a, b) => b.amount - a.amount);
+    .sort((a, b) => b.amount - a.amount || a.id.localeCompare(b.id));
 
   const transfers: Transfer[] = [];
   let i = 0;

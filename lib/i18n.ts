@@ -390,6 +390,23 @@ export const dict = {
   "group.auditValue": { en: "{before} → {after}", ar: "{before} ← {after}" },
   "group.removeBlockedLong": { en: "This member still has an open balance or a pending settlement.", ar: "لا يزال لهذا العضو رصيد مفتوح أو تسوية معلّقة." },
   "group.inviteSearchHint": { en: "Search public profiles by @username to add them.", ar: "ابحث في الملفات العامة باسم @المستخدم لإضافتهم." },
+  "group.inviteFriends": { en: "Invite friends", ar: "دعوة أصدقاء" },
+  "group.inviteFriendsSub": {
+    en: "Share this space with a friend. They join with the invite code.",
+    ar: "شارك هذه المساحة مع صديق. ينضم باستخدام رمز الدعوة.",
+  },
+  "group.inviteCopyLink": { en: "Copy invite link", ar: "نسخ الرابط" },
+  "group.inviteCopied": { en: "Invite link copied", ar: "تم نسخ رابط الدعوة" },
+  "group.inviteCopyFailed": {
+    en: "Could not copy automatically. Copy the message below.",
+    ar: "تعذر النسخ تلقائياً. انسخ الرسالة أدناه.",
+  },
+  "group.inviteShareWhatsApp": { en: "Share via WhatsApp", ar: "مشاركة عبر واتساب" },
+  "group.invitePreviewLabel": { en: "Invite message preview", ar: "معاينة رسالة الدعوة" },
+  "group.inviteDemoPreview": {
+    en: "Live Demo Mode: this is a safe preview message. No real invite link is shared.",
+    ar: "وضع العرض: هذه رسالة معاينة آمنة. لا يُشارك رابط دعوة حقيقي.",
+  },
 
   /* ---------------- group settings (admin only) ---------------- */
   "group.settingsTitle": { en: "Space settings", ar: "إعدادات المساحة" },
@@ -552,6 +569,19 @@ export const dict = {
   "settle.notPositive": { en: "Amount must be greater than zero.", ar: "يجب أن يكون المبلغ أكبر من صفر." },
   "settle.overpay": { en: "Amount is more than the remaining balance.", ar: "المبلغ أكبر من الرصيد المتبقي." },
   "settle.pendingHint": { en: "Existing pending requests reduce the maximum you can pay now.", ar: "الطلبات المعلّقة الحالية تقلّل أقصى مبلغ يمكنك دفعه الآن." },
+
+  /* ---------------- private shared records ---------------- */
+  "privacy.private": { en: "Private", ar: "خاص" },
+  "privacy.privateExpense": { en: "Private (only involved members & admin)", ar: "خاص (للأطراف المعنية والمدير فقط)" },
+  "privacy.privateExpenseHint": {
+    en: "Visible only to the creator, the people in this split and space admins.",
+    ar: "مرئي فقط للمنشئ وللأشخاص المشاركين في هذا التقسيم ولمديري المساحة.",
+  },
+  "privacy.privateSettlement": { en: "Private (only involved members & admin)", ar: "خاص (للأطراف المعنية والمدير فقط)" },
+  "privacy.privateSettlementHint": {
+    en: "Visible only to both parties and space admins.",
+    ar: "مرئي فقط للطرفين ولمديري المساحة.",
+  },
 
   /* ---------------- pin + biometrics ---------------- */
   "pin.title": { en: "MIZAN is locked", ar: "ميزان مقفلة" },

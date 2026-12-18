@@ -2,6 +2,11 @@ import { createClient } from "@supabase/supabase-js";
 import { NextResponse } from "next/server";
 import webpush from "web-push";
 import crypto from "node:crypto";
+import {
+  cleanupOperationalLogs,
+  type CleanupAdminClient,
+  type CleanupResult,
+} from "@/lib/cron-cleanup";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -207,5 +212,23 @@ export async function GET(request: Request) {
     await admin.from("group_alerts").update(update).eq("id", alert.id);
   }
 
-  return respond(200, { ok: true, sent, failed });
+  // Non-blocking cleanup of ephemeral operational bloat. A cleanup error is
+  // caught and logged so it never fails the alert delivery job.
+  let cleanup: CleanupResult | null = null;
+  try {
+    cleanup = await cleanupOperationalLogs(admin as unknown as CleanupAdminClient);
+    console.log(
+      "[cron/alerts] cleanup",
+      JSON.stringify({
+        cleaned: cleanup.cleaned,
+        cutoffs: cleanup.cutoffs,
+        errors: cleanup.errors,
+        preserved: cleanup.preserved,
+      }),
+    );
+  } catch (cleanupError) {
+    console.error("[cron/alerts] cleanup failed", cleanupError);
+  }
+
+  return respond(200, { ok: true, sent, failed, cleanup });
 }

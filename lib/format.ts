@@ -20,10 +20,11 @@ const arabicCurrencySymbol = (currency: CurrencyCode): string =>
   AR_SYMBOLS[currency] ?? currencyMeta(currency).symbol;
 
 export function formatNumber(value: number, locale: Locale, maxFraction = 2): string {
+  const safe = Number.isFinite(value) ? value : 0;
   return new Intl.NumberFormat(localeTag(locale), {
     minimumFractionDigits: 0,
     maximumFractionDigits: maxFraction,
-  }).format(value);
+  }).format(safe);
 }
 
 /** Symbol-aware currency formatting that keeps digits Latin in both languages. */
@@ -34,8 +35,9 @@ export function formatMoney(
   opts: { compact?: boolean; signed?: boolean; hideSymbol?: boolean } = {},
 ): string {
   const { compact = false, signed = false, hideSymbol = false } = opts;
-  const sign = signed && amount > 0 ? "+" : amount < 0 ? "−" : "";
-  const abs = Math.abs(amount);
+  const safeAmount = Number.isFinite(amount) ? amount : 0;
+  const sign = signed && safeAmount > 0 ? "+" : safeAmount < 0 ? "−" : "";
+  const abs = Math.abs(safeAmount);
 
   const ar = locale === "ar";
   const big = ar ? "مليون" : "M";
