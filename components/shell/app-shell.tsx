@@ -32,12 +32,13 @@ import { AUTH_MODE_KEY, DEMO_BANNER_KEY } from "@/lib/demo";
 import { formatMoney } from "@/lib/format";
 import { countOwnedSpaces, resolvePlanStatus } from "@/lib/plans";
 import { useMizanActions, useMizanData, useMizanUi } from "@/lib/store";
+import { supabase } from "@/lib/supabase/client";
 import { cn } from "@/lib/utils";
 
 export function AppShell({ children }: { children: ReactNode }) {
   const router = useRouter();
   const pathname = usePathname();
-  const { state, hydrated, locale, unreadCount, groupBalances } = useMizanData();
+  const { state, hydrated, locale, unreadCount, groupBalances, cloudMode } = useMizanData();
   const { t, openQuickAdd, setNotificationsOpen, syncIssue, retrySync, dismissSyncIssue } =
     useMizanUi();
   const { setLocale, setTheme, exitDemo } = useMizanActions();
@@ -99,9 +100,15 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (!hydrated) return;
-    if (!state.session.signedIn) router.replace("/");
-    else if (!me.onboarded) router.replace("/onboarding");
-  }, [hydrated, state.session.signedIn, me.onboarded, router]);
+    // Intentional local-only/demo sessions must not be torn down or redirected.
+    const activeDemo = state.session.signedIn && state.session.mode === "demo";
+    const activeLocalOnly = !cloudMode && state.session.signedIn;
+    if (activeDemo || activeLocalOnly) return;
+    if (!state.session.signedIn) {
+      if (cloudMode) void supabase().auth.signOut({ scope: "local" }).catch(() => {});
+      router.replace("/");
+    } else if (!me.onboarded) router.replace("/onboarding");
+  }, [hydrated, cloudMode, state.session.signedIn, state.session.mode, me.onboarded, router]);
 
   const nav = [
     { href: "/hub", label: t("nav.overview"), icon: LayoutGrid },

@@ -1,6 +1,34 @@
 import { cn } from "@/lib/utils";
 
-export function LogoMark({ className, size = 36 }: { className?: string; size?: number }) {
+type LogoMarkProps = {
+  className?: string;
+  size?: number;
+  /** Render the M mark alone (no tile) using currentColor. */
+  bare?: boolean;
+  /** Alias for `bare`. */
+  monochrome?: boolean;
+};
+
+export function LogoMark({ className, size = 36, bare = false, monochrome = false }: LogoMarkProps) {
+  const isBare = bare || monochrome;
+
+  if (isBare) {
+    return (
+      <svg
+        width={size}
+        height={size}
+        viewBox="0 0 100 100"
+        className={cn("shrink-0", className)}
+        aria-hidden="true"
+      >
+        <path
+          d="M30 74V27h11l9 14.5L59 27h11v47H58V47.5L50 60l-8-12.5V74z"
+          fill="currentColor"
+        />
+      </svg>
+    );
+  }
+
   return (
     <svg
       width={size}
@@ -17,10 +45,10 @@ export function LogoMark({ className, size = 36 }: { className?: string; size?: 
         </linearGradient>
       </defs>
       <rect x="0" y="0" width="100" height="100" rx="27" fill="url(#mizan-tile)" />
-      <rect x="10" y="10" width="80" height="80" rx="21" fill="none" stroke="currentColor" strokeOpacity="0.12" />
+      <rect x="10" y="10" width="80" height="80" rx="21" fill="none" stroke="#04180f" strokeOpacity="0.12" />
       <path
         d="M30 74V27h11l9 14.5L59 27h11v47H58V47.5L50 60l-8-12.5V74z"
-        fill="currentColor"
+        fill="#04180f"
       />
     </svg>
   );
@@ -44,14 +72,19 @@ export function BrandLockup({
   size = 34,
   className,
   showTagline = false,
+  bare,
+  monochrome,
 }: {
   size?: number;
   className?: string;
   showTagline?: boolean;
+  bare?: boolean;
+  monochrome?: boolean;
 }) {
+  const isBare = bare || monochrome;
   return (
     <div className={cn("flex items-center gap-2.5", className)}>
-      <LogoMark size={size} />
+      <LogoMark size={size} bare={isBare} monochrome={isBare} />
       <div className="leading-none">
         <Wordmark />
         {showTagline && (

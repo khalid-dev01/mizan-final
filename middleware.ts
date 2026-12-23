@@ -97,7 +97,7 @@ export async function middleware(request: NextRequest) {
     userId = null;
   }
 
-  if (userId && isPublic && !RECOVERY_PATHS.has(pathname)) {
+  if (userId && isPublic && !RECOVERY_PATHS.has(pathname) && pathname !== "/privacy" && pathname !== "/terms") {
     return redirectWithCookies(response, new URL("/hub", request.url));
   }
 

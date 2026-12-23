@@ -1,5 +1,6 @@
 import { createClient } from "@supabase/supabase-js";
-import { NextResponse } from "next/server";
+import { createServerClient } from "@supabase/ssr";
+import { NextRequest, NextResponse } from "next/server";
 import { openBalanceFor } from "@/lib/finance";
 
 export const runtime = "nodejs";
@@ -62,7 +63,7 @@ function describeError(error: unknown): { message: string; code?: string } {
   return { message: String(error ?? "Unexpected error") };
 }
 
-export async function POST(request: Request) {
+export async function POST(request: NextRequest) {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim();
   const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim();
   const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
@@ -265,7 +266,31 @@ export async function POST(request: Request) {
       throw deleteError;
     }
 
-    return respond(200, { ok: true });
+    // Clear the now-dead session cookies on the response so the browser does
+    // not keep sending a token for a deleted user.
+    let response = NextResponse.json({ ok: true }, { status: 200 });
+    if (url && anonKey) {
+      try {
+        const ssr = createServerClient(url, anonKey, {
+          cookies: {
+            getAll() {
+              return request.cookies.getAll();
+            },
+            setAll(cookiesToSet) {
+              cookiesToSet.forEach(({ name, value }) => request.cookies.set(name, value));
+              response = NextResponse.json({ ok: true }, { status: 200 });
+              cookiesToSet.forEach(({ name, value, options }) =>
+                response.cookies.set(name, value, options),
+              );
+            },
+          },
+        });
+        await ssr.auth.signOut({ scope: "local" });
+      } catch {
+        /* ignore cookie clearing failures */
+      }
+    }
+    return response;
   } catch (error) {
     const info = describeError(error);
     console.error("[account/delete] failed at step=%s code=%s message=%s", step, info.code, info.message);

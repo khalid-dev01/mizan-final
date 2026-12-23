@@ -27,6 +27,7 @@ import {
   isCloudSessionAllowed,
 } from "./demo";
 import { isCloudConfigured } from "./supabase/config";
+import { supabase } from "./supabase/client";
 import { clearPin, hashPin, verifyPin } from "./pin";
 
 type CloudApi = typeof import("./supabase/api");
@@ -312,6 +313,41 @@ const DataContext = createContext<MizanDataValue | null>(null);
 const UiContext = createContext<MizanUiValue | null>(null);
 const ActionsContext = createContext<MizanActionsValue | null>(null);
 
+async function checkCloudSession(): Promise<{
+  user: { id: string; email: string | null } | null;
+  dead: boolean;
+}> {
+  const DEAD_CODES = [
+    "user_not_found",
+    "session_not_found",
+    "refresh_token_not_found",
+    "bad_jwt",
+  ];
+  try {
+    const { data, error } = await supabase().auth.getUser();
+    if (error) {
+      const status = (error as { status?: unknown }).status;
+      const code = (error as { code?: unknown }).code;
+      const name = (error as { name?: unknown }).name;
+      const hasStatus = typeof status === "number" && status !== 0;
+      const statusDead =
+        hasStatus && (status === 401 || status === 403 || status === 404);
+      const codeDead = typeof code === "string" && DEAD_CODES.includes(code);
+      const dead =
+        name !== "AuthRetryableFetchError" &&
+        hasStatus &&
+        (status as number) < 500 &&
+        (statusDead || codeDead);
+      return { user: null, dead };
+    }
+    const u = data?.user ?? null;
+    return { user: u ? { id: u.id, email: u.email ?? null } : null, dead: false };
+  } catch {
+    // Network/fetch exceptions are never treated as a dead session.
+    return { user: null, dead: false };
+  }
+}
+
 export function MizanProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<MizanState>(initState);
   const [hydrated, setHydrated] = useState(false);
@@ -492,10 +528,16 @@ export function MizanProvider({ children }: { children: ReactNode }) {
         return data.profile.onboarded;
       } catch (error) {
         if (!silent) toast(describeError(error), "warn");
-        const user = await cloudApi()
-          .then((api) => api.currentUser())
-          .catch(() => null);
-        if (!user) {
+        // Only treat a confirmed, non-retryable auth/missing-user failure as a
+        // dead session. Transient network/offline/5xx errors must not sign the
+        // user out.
+        const sessionCheck = await checkCloudSession();
+        if (sessionCheck.dead) {
+          try {
+            await supabase().auth.signOut({ scope: "local" });
+          } catch {
+            /* ignore */
+          }
           setState((prev) => ({
             ...prev,
             session: { signedIn: false, email: null, mode: "cloud" },
@@ -560,11 +602,16 @@ export function MizanProvider({ children }: { children: ReactNode }) {
     void (async () => {
       const api = await cloudApi();
       if (cancelled) return;
-      const user = await api.currentUser().catch(() => null);
+      const sessionCheck = await checkCloudSession();
       if (cancelled) return;
-      if (!user) {
+      if (sessionCheck.dead) {
+        try {
+          await supabase().auth.signOut({ scope: "local" });
+        } catch {
+          /* ignore */
+        }
         setState((prev) => ({ ...prev, session: { signedIn: false, email: null, mode: "cloud" } }));
-      } else {
+      } else if (sessionCheck.user) {
         await refreshFromCloud(true);
       }
       if (cancelled) return;
@@ -2349,12 +2396,20 @@ export function MizanProvider({ children }: { children: ReactNode }) {
       const module = await import("./biometrics");
       module.clearBiometric(state.profile.id);
       try {
+        window.localStorage.removeItem(STORAGE_KEY);
+        window.localStorage.removeItem(DEMO_STORAGE_KEY);
+        window.localStorage.removeItem(LEGACY_DEMO_STORAGE_KEY);
         window.localStorage.removeItem(PREFS_KEY);
       } catch {
         /* ignore */
       }
       setBiometricRecord(null);
-      await signOut();
+      try {
+        await supabase().auth.signOut({ scope: "local" });
+      } catch {
+        /* ignore */
+      }
+      window.location.replace("/");
       return { ok: true };
     } catch (error) {
       return { ok: false, reason: "error", message: describeError(error) };
