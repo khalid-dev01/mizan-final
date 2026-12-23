@@ -17,10 +17,10 @@ export function LogoMark({ className, size = 36 }: { className?: string; size?: 
         </linearGradient>
       </defs>
       <rect x="0" y="0" width="100" height="100" rx="27" fill="url(#mizan-tile)" />
-      <rect x="10" y="10" width="80" height="80" rx="21" fill="none" stroke="#04180f" strokeOpacity="0.12" />
+      <rect x="10" y="10" width="80" height="80" rx="21" fill="none" stroke="currentColor" strokeOpacity="0.12" />
       <path
         d="M30 74V27h11l9 14.5L59 27h11v47H58V47.5L50 60l-8-12.5V74z"
-        fill="#04180f"
+        fill="currentColor"
       />
     </svg>
   );
