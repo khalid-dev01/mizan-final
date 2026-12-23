@@ -25,6 +25,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { BrandLockup, LogoMark } from "@/components/brand/logo";
 import { NotificationPrompt } from "@/components/notification-prompt";
+import { InstallPrompt } from "@/components/pwa/install-prompt";
 import { NotificationsDrawer } from "@/components/notifications-drawer";
 import { QuickAdd } from "@/components/quick-add";
 import { Avatar, Badge, IconButton } from "@/components/ui/primitives";
@@ -512,6 +513,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       <QuickAdd />
       <NotificationsDrawer />
       <NotificationPrompt />
+      <InstallPrompt />
     </div>
   );
 }

@@ -24,6 +24,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type ChangeEvent } from "react";
 import { DeleteAccountModal } from "@/components/delete-account-modal";
+import { InstallPrompt } from "@/components/pwa/install-prompt";
 import { PinSetupModal } from "@/components/pin-lock";
 import { PlanStatusCard } from "@/components/plan-status-card";
 import { PushSettings } from "@/components/push-settings";
@@ -360,6 +361,8 @@ export default function SettingsPage() {
             <PlanStatusCard />
 
             <PushSettings />
+
+            <InstallPrompt variant="settings" />
 
             <section className="card p-5">
               <div className="flex items-start justify-between gap-3">
