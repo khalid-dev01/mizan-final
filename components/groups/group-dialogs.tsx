@@ -1,6 +1,7 @@
 "use client";
 
 import { Check, Copy, Hash, MessageCircle, Search, ShieldCheck, Sparkles, Trash2, Users } from "lucide-react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
 import { Avatar, Badge, Field, Modal, Segmented } from "@/components/ui/primitives";
@@ -28,6 +29,7 @@ export function CreateGroupDialog({ open, onClose }: { open: boolean; onClose: (
   const [policy, setPolicy] = useState<ReceiptPolicy>("mandatory");
   const [description, setDescription] = useState("");
   const [error, setError] = useState("");
+  const [planBlocked, setPlanBlocked] = useState(false);
 
   useEffect(() => {
     if (!open) {
@@ -37,6 +39,7 @@ export function CreateGroupDialog({ open, onClose }: { open: boolean; onClose: (
       setPolicy("mandatory");
       setDescription("");
       setError("");
+      setPlanBlocked(false);
     }
   }, [open]);
 
@@ -51,6 +54,8 @@ export function CreateGroupDialog({ open, onClose }: { open: boolean; onClose: (
       toast(t("toast.groupCreated"));
       onClose();
       if (result.id) router.push(`/groups/${result.id}`);
+    } else if (result.reason === "plan") {
+      setPlanBlocked(true);
     }
   };
 
@@ -159,6 +164,18 @@ export function CreateGroupDialog({ open, onClose }: { open: boolean; onClose: (
             placeholder={locale === "ar" ? "إيجار، فواتير، بقالة…" : "Rent, bills, groceries…"}
           />
         </Field>
+
+        {planBlocked && (
+          <div className="rounded-2xl border border-amber/25 bg-amber/[0.06] px-3.5 py-3 text-[10.5px] leading-relaxed text-amber">
+            <p className="font-semibold">
+              {t("plan.freeLimitTitle")}
+            </p>
+            <p className="mt-1">{t("plan.freeLimitBody")}</p>
+            <Link href="/pricing" className="mt-2 inline-flex font-semibold text-brand hover:underline">
+              {t("plan.freeLimitCta")}
+            </Link>
+          </div>
+        )}
 
         <button type="submit" className="btn-primary w-full py-3">
           <Sparkles size={14} />
@@ -289,7 +306,12 @@ export function JoinGroupDialog({
               currency: me.baseCurrency,
               receiptPolicy: "optional",
             });
-            if (result.id) router.push(`/groups/${result.id}`);
+            if (result.ok) {
+              if (result.id) router.push(`/groups/${result.id}`);
+            } else if (result.reason === "plan") {
+              toast(t("plan.freeLimitBody"), "warn");
+              router.push("/pricing");
+            }
           }}
           className="mt-1.5 flex items-center gap-1.5 text-[10.5px] font-semibold text-brand"
         >

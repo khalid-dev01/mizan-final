@@ -81,6 +81,8 @@ export function createSeedData(): MizanData {
     pin: null,
     pinEnabled: false,
     onboarded: false,
+    plan: "free",
+    planExpiresAt: null,
     createdAt: monthsAgo(8, 12),
   };
 
@@ -94,6 +96,7 @@ export function createSeedData(): MizanData {
     publicBalances: false,
     inviteCode: "MZN-4F7K",
     createdAt: monthsAgo(8, 12),
+    createdBy: ME,
     members: [
       { userId: ME, name: "User", username: "ahmed", role: "admin", status: "active", avatarTone: "jade", joinedAt: monthsAgo(8, 12) },
       { userId: OMAR, name: "Omar Khaled", username: "omar", role: "member", status: "active", avatarTone: "violet", joinedAt: monthsAgo(8, 14) },
@@ -112,6 +115,7 @@ export function createSeedData(): MizanData {
     publicBalances: true,
     inviteCode: "MZN-9QX2",
     createdAt: monthsAgo(1, 18),
+    createdBy: ME,
     members: [
       { userId: ME, name: "User", username: "ahmed", role: "admin", status: "active", avatarTone: "jade", joinedAt: monthsAgo(1, 18) },
       { userId: LAYLA, name: "Layla Hassan", username: "layla", role: "member", status: "active", avatarTone: "rose", joinedAt: monthsAgo(1, 18) },
@@ -132,6 +136,7 @@ export function createSeedData(): MizanData {
     publicBalances: false,
     inviteCode: "MZN-7T2B",
     createdAt: monthsAgo(3, 6),
+    createdBy: "u_ziad",
     members: [
       { userId: "u_ziad", name: "Ziad Farouk", username: "ziad", role: "admin", status: "active", avatarTone: "violet", joinedAt: monthsAgo(3, 6) },
       { userId: "u_mariam", name: "Mariam Adel", username: "mariam", role: "member", status: "active", avatarTone: "rose", joinedAt: monthsAgo(3, 7) },
@@ -594,12 +599,32 @@ export function createSeedData(): MizanData {
   };
 }
 
-const RWF_PER_EGP = 1475 / 48.6;
-const rwfToEgp = (amount: number): number => round2(amount / RWF_PER_EGP);
+/** Seeded mid-market rates used by the SDG demo conversion. */
+const SDG_PER_USD = 600;
+const RWF_PER_USD = 1475;
+/** 1 EGP ≈ 48.6 per USD, 1 SDG ≈ 600 per USD → 1 EGP ≈ 12.5 SDG. */
+const EGP_TO_SDG = SDG_PER_USD / 48.6;
+const sdg = (egpAmount: number): number => round2(Math.round(egpAmount * EGP_TO_SDG * 100) / 100);
+const rwfToSdg = (amount: number): number => round2((amount / RWF_PER_USD) * SDG_PER_USD);
+const usdToSdg = (amount: number): number => round2(amount * SDG_PER_USD);
+const sdgLabel = (amount: number): string =>
+  `SDG ${amount.toLocaleString("en-US", { maximumFractionDigits: 2 })}`;
+
+const scaledJson = (raw: string | null, factor: number, currency: "EGP" | "SDG"): string | null => {
+  if (!raw) return raw;
+  try {
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    if (typeof parsed.amount === "number") parsed.amount = Math.round(parsed.amount * factor * 100) / 100;
+    if (parsed.currency === "EGP" || parsed.currency === "SDG") parsed.currency = currency;
+    return JSON.stringify(parsed);
+  } catch {
+    return raw;
+  }
+};
 
 /**
- * Client-side live demo workspace: one shared apartment in EGP, a personal
- * wallet with EGP and RWF activity, and pending + confirmed settlements.
+ * Client-side live demo workspace: one shared apartment in SDG, a personal
+ * wallet with SDG, RWF and USD activity, and pending + confirmed settlements.
  * It lives only in browser state / localStorage and never touches Supabase.
  */
 export function createDemoData(): MizanData {
@@ -612,7 +637,9 @@ export function createDemoData(): MizanData {
     name: "Demo User",
     username: "demo",
     email: "demo@mizan.app",
-    baseCurrency: "EGP",
+    baseCurrency: "SDG",
+    plan: "free",
+    planExpiresAt: null,
     pin: null,
     pinEnabled: false,
     onboarded: true,
@@ -621,6 +648,8 @@ export function createDemoData(): MizanData {
   const groups: Group[] = [
     {
       ...apartment,
+      currency: "SDG",
+      createdBy: ME,
       members: apartment.members.map((member) =>
         member.userId === ME
           ? { ...member, name: profile.name, username: profile.username }
@@ -629,18 +658,83 @@ export function createDemoData(): MizanData {
     },
   ];
 
-  const expenses = base.expenses
+  const expenses: Expense[] = base.expenses
     .filter((expense) => expense.groupId === apartment.id)
-    .map((expense) => ({ ...expense }));
-  const settlements = base.settlements
+    .map((expense) => {
+      const amount = sdg(expense.amount);
+      const { shares, roundingDelta } = splitEqually(amount, expense.participants, expense.paidBy);
+      return { ...expense, amount, currency: "SDG" as CurrencyCode, shares, roundingDelta };
+    });
+  const settlements: Settlement[] = base.settlements
     .filter((settlement) => settlement.groupId === apartment.id)
-    .map((settlement) => ({ ...settlement }));
-  const audit = base.audit
+    .map((settlement) => ({
+      ...settlement,
+      amount: sdg(settlement.amount),
+      currency: "SDG" as CurrencyCode,
+    }));
+
+  const userName = (id: string): string =>
+    id === ME ? profile.name : DIRECTORY.find((u) => u.id === id)?.name ?? "Member";
+
+  // Rebuild apartment audit rows so every stored amount and currency is SDG.
+  const audit: AuditEntry[] = base.audit
     .filter((entry) => entry.groupId === apartment.id)
-    .map((entry) => (entry.actorName === "User" ? { ...entry, actorName: profile.name } : entry));
+    .filter((entry) => !(entry.entity === "settlement"))
+    .map((entry) => {
+      const next =
+        entry.entity === "expense"
+          ? {
+              ...entry,
+              before: scaledJson(entry.before, EGP_TO_SDG, "SDG"),
+              after: scaledJson(entry.after, EGP_TO_SDG, "SDG"),
+            }
+          : entry;
+      return next.actorName === "User" ? { ...next, actorName: profile.name } : next;
+    });
+
+  for (const settlement of settlements) {
+    audit.push({
+      id: `a_settle_req_${settlement.id}`,
+      groupId: settlement.groupId,
+      entity: "settlement",
+      entityId: settlement.id,
+      action: "settlement.requested",
+      actorId: settlement.from,
+      actorName: userName(settlement.from),
+      at: settlement.createdAt,
+      summary: `${userName(settlement.from)} marked ${settlement.amount} SDG as paid`,
+      before: null,
+      after: JSON.stringify({ amount: settlement.amount, currency: "SDG" }),
+    });
+    if (settlement.confirmedAt) {
+      audit.push({
+        id: `a_settle_conf_${settlement.id}`,
+        groupId: settlement.groupId,
+        entity: "settlement",
+        entityId: settlement.id,
+        action: "settlement.confirmed",
+        actorId: settlement.to,
+        actorName: userName(settlement.to),
+        at: settlement.confirmedAt,
+        summary: `${userName(settlement.to)} confirmed receipt of ${settlement.amount} SDG`,
+        before: null,
+        after: JSON.stringify({ amount: settlement.amount, currency: "SDG" }),
+      });
+    }
+  }
+  audit.sort((a, b) => new Date(b.at).getTime() - new Date(a.at).getTime());
+
+  const notificationBodies: Record<string, string> = {
+    n_settle_omar: `${sdgLabel(sdg(1200))} · November rent, first half. Confirm receipt to clear it.`,
+    n_groceries: `Layla logged Weekly groceries · ${sdgLabel(sdg(742.85))}`,
+    n_layla_confirmed: `${sdgLabel(sdg(2400))} cleared in University Apartment.`,
+  };
   const notifications = base.notifications
     .filter((notification) => notification.groupId === apartment.id)
-    .map((notification) => ({ ...notification }));
+    .map((notification) => ({
+      ...notification,
+      body: notificationBodies[notification.id] ?? notification.body,
+    }));
 
   const rwfPersonal: PersonalTxn[] = [
     {
@@ -648,7 +742,7 @@ export function createDemoData(): MizanData {
       type: "income",
       amount: 450000,
       currency: "RWF",
-      baseAmount: rwfToEgp(450000),
+      baseAmount: rwfToSdg(450000),
       category: "income",
       note: "Kigali freelance project",
       date: daysAgo(2, 10),
@@ -659,7 +753,7 @@ export function createDemoData(): MizanData {
       type: "expense",
       amount: 120000,
       currency: "RWF",
-      baseAmount: rwfToEgp(120000),
+      baseAmount: rwfToSdg(120000),
       category: "rent",
       note: "Kigali room deposit",
       date: daysAgo(6),
@@ -670,7 +764,7 @@ export function createDemoData(): MizanData {
       type: "expense",
       amount: 18500,
       currency: "RWF",
-      baseAmount: rwfToEgp(18500),
+      baseAmount: rwfToSdg(18500),
       category: "groceries",
       note: "Kimironko market",
       date: daysAgo(3),
@@ -681,7 +775,7 @@ export function createDemoData(): MizanData {
       type: "expense",
       amount: 3500,
       currency: "RWF",
-      baseAmount: rwfToEgp(3500),
+      baseAmount: rwfToSdg(3500),
       category: "transport",
       note: "Moto taxi",
       date: daysAgo(1, 9),
@@ -689,9 +783,26 @@ export function createDemoData(): MizanData {
     },
   ];
 
-  const personal = [...rwfPersonal, ...base.personal].sort(
+  // Primary wallet entries move from EGP to SDG; USD entries stay in USD.
+  const primaryPersonal: PersonalTxn[] = base.personal.map((txn) => {
+    if (txn.currency === "EGP") {
+      const amount = sdg(txn.amount);
+      return { ...txn, amount, currency: "SDG" as CurrencyCode, baseAmount: amount };
+    }
+    if (txn.currency === "USD") {
+      return { ...txn, baseAmount: usdToSdg(txn.amount) };
+    }
+    return txn;
+  });
+
+  const personal = [...rwfPersonal, ...primaryPersonal].sort(
     (a, b) => new Date(b.date).getTime() - new Date(a.date).getTime(),
   );
+
+  const budgets: Budget[] = base.budgets.map((budget) => ({
+    ...budget,
+    limit: Math.max(1, Math.round(budget.limit * EGP_TO_SDG)),
+  }));
 
   return {
     profile,
@@ -700,7 +811,7 @@ export function createDemoData(): MizanData {
     settlements,
     audit,
     personal,
-    budgets: base.budgets,
+    budgets,
     notifications,
   };
 }

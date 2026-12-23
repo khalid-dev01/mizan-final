@@ -1,6 +1,7 @@
 export type Locale = "en" | "ar";
 export type ThemeMode = "dark" | "light" | "system";
 export type Dir = "ltr" | "rtl";
+export type PlanTier = "free" | "plus";
 
 export type CurrencyCode = "EGP" | "USD" | "EUR" | "GBP" | "SAR" | "AED" | "RWF" | "SDG";
 
@@ -94,6 +95,10 @@ export interface Profile {
   pinEnabled: boolean;
   onboarded: boolean;
   createdAt: string;
+  /** Subscription tier exposed by my_profile(). Defaults to free. */
+  plan?: PlanTier;
+  /** ISO timestamp; null on free or on a Plus plan with no end date. */
+  planExpiresAt?: string | null;
 }
 
 export type MemberRole = "admin" | "member";
@@ -123,6 +128,8 @@ export interface Group {
   inviteCode: string;
   members: GroupMember[];
   createdAt: string;
+  /** Creator id when known (demo seed / legacy rows). */
+  createdBy?: string;
 }
 
 export interface ExpenseShare {

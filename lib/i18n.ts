@@ -681,6 +681,21 @@ export const dict = {
   "settings.demoNote": { en: "Running locally with seeded data. Add Supabase keys in .env.local to go live.", ar: "يعمل محلياً ببيانات مُجهّزة. أضف مفاتيح Supabase في .env.local للانتقال للسحابة." },
   "settings.cloudResetNote": { en: "Your space lives in Supabase. Reset is only available in demo mode.", ar: "مساحتك محفوظة في Supabase. إعادة التهيئة متاحة في وضع العرض فقط." },
   "settings.version": { en: "MIZAN v1.0 · Phase 2 demo build", ar: "ميزان ١٫٠ · نسخة العرض للمرحلة ٢" },
+  "plan.bannerFree": {
+    en: "Free plan: 1 shared space you own. Mizan Plus adds more spaces and PDF/CSV exports.",
+    ar: "الخطة المجانية: مساحة مشتركة واحدة تملكها. ميزان بلس يضيف مساحات أكثر وتصدير PDF وCSV.",
+  },
+  "plan.bannerExpired": {
+    en: "Mizan Plus expired. Existing spaces stay open — renew to create another space or export.",
+    ar: "انتهى ميزان بلس. مساحاتك الحالية تبقى مفتوحة — جدّد لإنشاء مساحة جديدة أو التصدير.",
+  },
+  "plan.bannerCta": { en: "View Mizan Plus", ar: "عرض ميزان بلس" },
+  "plan.freeLimitTitle": { en: "Free plan limit reached", ar: "وصلت إلى حد الخطة المجانية" },
+  "plan.freeLimitBody": {
+    en: "The Free plan includes 1 shared space you own. Existing spaces stay open. Upgrade to Mizan Plus to create another space.",
+    ar: "الخطة المجانية تشمل مساحة مشتركة واحدة تملكها. مساحاتك الحالية تبقى مفتوحة. رقِّ إلى ميزان بلس لإنشاء مساحة أخرى.",
+  },
+  "plan.freeLimitCta": { en: "Upgrade to Mizan Plus", ar: "الترقية إلى ميزان بلس" },
   "settings.account": { en: "Account", ar: "الحساب" },
   "settings.session": { en: "Session", ar: "الجلسة" },
   "settings.notifications": { en: "Notifications", ar: "الإشعارات" },

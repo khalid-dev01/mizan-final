@@ -79,14 +79,56 @@ function decodeKey(base64: string): Uint8Array<ArrayBuffer> {
 }
 
 let registrationPromise: Promise<ServiceWorkerRegistration | null> | null = null;
+let devCleanupPromise: Promise<null> | null = null;
 
 /**
- * Registers the service worker once per page load. Failures (http:// LAN
- * previews, private mode) stay quiet in development and return null.
+ * Development only: remove any /sw.js worker and mizan-* cache left from an
+ * earlier session so a stale worker cannot show the offline page on localhost.
+ * Push can still be tested with `npm run build && npm start` or on HTTPS.
+ */
+function cleanupDevServiceWorkers(): Promise<null> {
+  devCleanupPromise ??= (async () => {
+    try {
+      const registrations = await navigator.serviceWorker.getRegistrations();
+      await Promise.all(
+        registrations
+          .filter((registration) => {
+            const script =
+              registration.active?.scriptURL ||
+              registration.waiting?.scriptURL ||
+              registration.installing?.scriptURL ||
+              "";
+            return script.endsWith("/sw.js");
+          })
+          .map((registration) => registration.unregister().catch(() => false)),
+      );
+      if (typeof caches !== "undefined") {
+        const keys = await caches.keys();
+        await Promise.all(
+          keys.filter((key) => key.startsWith("mizan-")).map((key) => caches.delete(key)),
+        );
+      }
+    } catch {
+      /* private windows and insecure origins can refuse worker access */
+    }
+    return null;
+  })();
+  return devCleanupPromise;
+}
+
+/**
+ * Registers the service worker once per page load (production only). Failures
+ * (http:// LAN previews, private mode) stay quiet and return null.
  */
 export function registerServiceWorker(): Promise<ServiceWorkerRegistration | null> {
   if (typeof window === "undefined" || !("serviceWorker" in navigator)) {
     return Promise.resolve(null);
+  }
+
+  // Dev builds never register the worker: HMR assets and the React refresh
+  // runtime must stay untouched, and a stale worker must not trap localhost.
+  if (process.env.NODE_ENV !== "production") {
+    return cleanupDevServiceWorkers();
   }
 
   registrationPromise ??= navigator.serviceWorker

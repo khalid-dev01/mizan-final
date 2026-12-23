@@ -17,6 +17,7 @@ import type {
   GroupMember,
   NotificationKind,
   PersonalTxn,
+  PlanTier,
   Profile,
   ReceiptPolicy,
   Settlement,
@@ -49,6 +50,9 @@ interface ProfileRow {
   pin_enabled: boolean;
   onboarded: boolean;
   created_at: string;
+  plan?: PlanTier | null;
+  plan_expires_at?: string | null;
+  is_plus?: boolean | null;
   email?: string | null;
 }
 
@@ -75,6 +79,7 @@ interface GroupRow {
   public_balances?: boolean | null;
   invite_code: string;
   created_at: string;
+  created_by?: string | null;
   group_members: MemberRow[];
 }
 
@@ -301,6 +306,7 @@ function mapGroupRow(row: GroupRow): Group {
     publicBalances: Boolean(row.public_balances),
     inviteCode: row.invite_code,
     createdAt: row.created_at,
+    createdBy: row.created_by ?? undefined,
     members: (row.group_members ?? []).map<GroupMember>((member) => ({
       userId: member.user_id,
       name: member.profiles?.display_name ?? "Member",
@@ -478,6 +484,8 @@ async function assembleWorkspace(
     pin: profile.pin_enabled ? "scrypt:server" : null,
     pinEnabled: profile.pin_enabled,
     onboarded: profile.onboarded,
+    plan: profile.plan === "plus" ? "plus" : "free",
+    planExpiresAt: profile.plan_expires_at ?? null,
     createdAt: profile.created_at,
   };
 
@@ -740,9 +748,59 @@ export async function createSpace(input: {
     p_emoji: input.emoji,
     p_description: input.description,
   });
-  if (error) fail(error, "Could not create the space");
+  if (error) {
+    if (error.message.includes("MZN_PLAN_LIMIT")) throw new CloudError("MZN_PLAN_LIMIT");
+    fail(error, "Could not create the space");
+  }
   if (!data) throw new CloudError("The space was created but its id came back empty.");
   return data as string;
+}
+
+/* ---------------------------- manual plan upgrades --------------------------- */
+
+export interface UpgradeRequestInput {
+  method: "mtn_momo" | "local_transfer" | "whatsapp";
+  referenceCode?: string | null;
+  note?: string | null;
+}
+
+export interface UpgradeRequestRow {
+  id: string;
+  method: string;
+  reference_code: string | null;
+  note: string | null;
+  status: "pending" | "approved" | "rejected";
+  created_at: string;
+}
+
+/** Inserts the caller's own pending manual activation request. */
+export async function submitUpgradeRequest(input: UpgradeRequestInput): Promise<void> {
+  const me = await currentUser();
+  if (!me) throw new CloudError("Sign in again to submit an upgrade request.");
+  const reference = input.referenceCode?.trim() || null;
+  const note = input.note?.trim() || null;
+  const { error } = await supabase().from("upgrade_requests").insert({
+    user_id: me.id,
+    method: input.method,
+    reference_code: reference,
+    note,
+    status: "pending",
+  });
+  if (error) fail(error, "Could not submit the upgrade request");
+}
+
+/** The caller's own upgrade requests, newest first (RLS scoped). */
+export async function fetchMyUpgradeRequests(): Promise<UpgradeRequestRow[]> {
+  const me = await currentUser();
+  if (!me) return [];
+  const { data, error } = await supabase()
+    .from("upgrade_requests")
+    .select("id,method,reference_code,note,status,created_at")
+    .eq("user_id", me.id)
+    .order("created_at", { ascending: false })
+    .limit(10);
+  if (error) return [];
+  return (data ?? []) as UpgradeRequestRow[];
 }
 
 export async function joinSpace(code: string): Promise<string> {

@@ -7,14 +7,22 @@
 const FALLBACK_URL = "/activity";
 const ICON = "/icons/icon-192.png";
 const OFFLINE_URL = "/offline.html";
-const OFFLINE_CACHE = "mizan-offline-v1";
+const OFFLINE_CACHE = "mizan-offline-v2";
+
+/** Development hosts must never be intercepted or cached by the worker. */
+function isLocalDevHost() {
+  const host = self.location.hostname;
+  return host === "localhost" || host === "127.0.0.1" || host === "[::1]" || host === "::1";
+}
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
     (async () => {
-      const cache = await caches.open(OFFLINE_CACHE);
-      // A missing offline page must not fail the whole install.
-      await cache.add(new Request(OFFLINE_URL, { cache: "reload" })).catch(() => undefined);
+      if (!isLocalDevHost()) {
+        const cache = await caches.open(OFFLINE_CACHE);
+        // A missing offline page must not fail the whole install.
+        await cache.add(new Request(OFFLINE_URL, { cache: "reload" })).catch(() => undefined);
+      }
       await self.skipWaiting();
     })(),
   );
@@ -30,18 +38,28 @@ self.addEventListener("activate", (event) => {
   );
 });
 
-// Navigations always try the network first. Only a failed request falls back
-// to the precached offline page, so app HTML stays uncached.
+// Navigations always try the network first. Only a real network failure falls
+// back to the precached offline page, so app HTML stays uncached and server
+// errors (5xx) are returned as-is instead of being masked as "offline".
 self.addEventListener("fetch", (event) => {
+  if (isLocalDevHost()) return;
+  if (event.request.method !== "GET") return;
   if (event.request.mode !== "navigate") return;
   event.respondWith(
     (async () => {
       try {
-        return await fetch(event.request);
+        const response = await fetch(event.request);
+        // HTTP errors are real answers from the server, not an offline state.
+        if (response && response.status >= 500) return response;
+        return response;
       } catch (error) {
+        // Only a failed network request (TypeError) reaches here.
         const cache = await caches.open(OFFLINE_CACHE);
         const fallback = await cache.match(OFFLINE_URL);
-        return fallback || new Response("Offline", { status: 503, headers: { "content-type": "text/plain" } });
+        return (
+          fallback ||
+          new Response("Offline", { status: 503, headers: { "content-type": "text/plain" } })
+        );
       }
     })(),
   );

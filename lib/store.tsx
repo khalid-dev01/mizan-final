@@ -17,11 +17,13 @@ import { payableForPair, validateSettlementAmount } from "./settlement";
 import { visibleRecordsForGroup } from "./privacy";
 import { detachPushDevice, sendGroupPush } from "./push";
 import { translate, type TKey } from "./i18n";
+import { countOwnedSpaces, resolvePlanStatus } from "./plans";
 import { createDemoData, createSeedData, DIRECTORY, ME, type MizanData } from "./seed";
 import {
   DEMO_COOKIE,
   DEMO_COOKIE_VALUE,
   DEMO_STORAGE_KEY,
+  LEGACY_DEMO_STORAGE_KEY,
   isCloudSessionAllowed,
 } from "./demo";
 import { isCloudConfigured } from "./supabase/config";
@@ -140,6 +142,7 @@ interface ActionResult {
     | "not-found"
     | "last-admin"
     | "balances"
+    | "plan"
     | "pending";
   id?: string;
 }
@@ -827,6 +830,7 @@ export function MizanProvider({ children }: { children: ReactNode }) {
     } else {
       try {
         window.localStorage.removeItem(DEMO_STORAGE_KEY);
+        window.localStorage.removeItem(LEGACY_DEMO_STORAGE_KEY);
         document.cookie = `${DEMO_COOKIE}=; path=/; max-age=0; samesite=lax`;
       } catch {
         /* storage unavailable */
@@ -843,6 +847,8 @@ export function MizanProvider({ children }: { children: ReactNode }) {
   const enterDemo = useCallback(() => {
     const demo = createDemoData();
     try {
+      // Drop the old EGP demo cache so only the SDG seed is read back.
+      window.localStorage.removeItem(LEGACY_DEMO_STORAGE_KEY);
       document.cookie = `${DEMO_COOKIE}=${DEMO_COOKIE_VALUE}; path=/; max-age=604800; samesite=lax`;
     } catch {
       /* cookies unavailable */
@@ -860,6 +866,7 @@ export function MizanProvider({ children }: { children: ReactNode }) {
   const exitDemo = useCallback(async () => {
     try {
       window.localStorage.removeItem(DEMO_STORAGE_KEY);
+      window.localStorage.removeItem(LEGACY_DEMO_STORAGE_KEY);
       window.localStorage.removeItem(STORAGE_KEY);
       document.cookie = `${DEMO_COOKIE}=; path=/; max-age=0; samesite=lax`;
       const module = await import("./biometrics");
@@ -1385,6 +1392,14 @@ export function MizanProvider({ children }: { children: ReactNode }) {
   /* ---------------------------------- groups ---------------------------------- */
   const createGroup = useCallback<MizanContextValue["createGroup"]>(
     async (input) => {
+      const planState = stateRef.current;
+      const planStatus = resolvePlanStatus(
+        planState.profile.plan ?? "free",
+        planState.profile.planExpiresAt ?? null,
+        countOwnedSpaces(planState.groups, planState.profile.id),
+      );
+      if (!planStatus.canCreateSharedSpace) return { ok: false, reason: "plan" };
+
       if (isCloudSessionAllowed(cloudMode, stateRef.current.session.mode)) {
         try {
           const api = await cloudApi();
@@ -1398,7 +1413,12 @@ export function MizanProvider({ children }: { children: ReactNode }) {
           await refreshFromCloud(true);
           return { ok: true, id };
         } catch (error) {
-          toast(describeError(error), "warn");
+          const message = describeError(error);
+          if (message.includes("MZN_PLAN_LIMIT")) {
+            await refreshFromCloud(true);
+            return { ok: false, reason: "plan" };
+          }
+          toast(message, "warn");
           return { ok: false, reason: "not-found" };
         }
       }

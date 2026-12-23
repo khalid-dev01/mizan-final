@@ -30,6 +30,7 @@ import { QuickAdd } from "@/components/quick-add";
 import { Avatar, Badge, IconButton } from "@/components/ui/primitives";
 import { AUTH_MODE_KEY, DEMO_BANNER_KEY } from "@/lib/demo";
 import { formatMoney } from "@/lib/format";
+import { countOwnedSpaces, resolvePlanStatus } from "@/lib/plans";
 import { useMizanActions, useMizanData, useMizanUi } from "@/lib/store";
 import { cn } from "@/lib/utils";
 
@@ -86,6 +87,11 @@ export function AppShell({ children }: { children: ReactNode }) {
   }, []);
 
   const me = state.profile;
+  const planStatus = resolvePlanStatus(
+    me.plan ?? "free",
+    me.planExpiresAt ?? null,
+    countOwnedSpaces(state.groups, me.id),
+  );
   const myGroups = useMemo(
     () => state.groups.filter((group) => group.members.some((member) => member.userId === me.id)),
     [state.groups, me.id],
@@ -412,6 +418,23 @@ export function AppShell({ children }: { children: ReactNode }) {
               >
                 <X size={13} />
               </button>
+            </div>
+          )}
+          {!planStatus.isPlus && pathname !== "/pricing" && (
+            <div
+              role="status"
+              className="mb-3 flex flex-wrap items-center gap-2 rounded-2xl border border-amber/20 bg-amber/[0.05] px-4 py-2.5 text-[11px] text-amber"
+            >
+              <Sparkles size={13} className="shrink-0" />
+              <span className="min-w-0 flex-1 font-medium">
+                {planStatus.isExpired ? t("plan.bannerExpired") : t("plan.bannerFree")}
+              </span>
+              <Link
+                href="/pricing"
+                className="rounded-full border border-brand/30 bg-brand/10 px-3 py-1.5 text-[10.5px] font-semibold text-brand transition hover:bg-brand/20"
+              >
+                {t("plan.bannerCta")}
+              </Link>
             </div>
           )}
           {!online && (

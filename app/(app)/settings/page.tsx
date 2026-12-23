@@ -25,6 +25,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type ChangeEvent } from "react";
 import { DeleteAccountModal } from "@/components/delete-account-modal";
 import { PinSetupModal } from "@/components/pin-lock";
+import { PlanStatusCard } from "@/components/plan-status-card";
 import { PushSettings } from "@/components/push-settings";
 import {
   Avatar,
@@ -356,6 +357,8 @@ export default function SettingsPage() {
         {/* privacy + data */}
         <FadeIn delay={0.15} className="xl:col-span-5">
           <div className="space-y-3.5">
+            <PlanStatusCard />
+
             <PushSettings />
 
             <section className="card p-5">

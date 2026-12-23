@@ -1,5 +1,8 @@
 /** Local storage key for the client-side live demo workspace. */
-export const DEMO_STORAGE_KEY = "mizan.demo.v1";
+// v2: the demo seed switched from EGP to SDG, so old EGP demo state is ignored.
+export const DEMO_STORAGE_KEY = "mizan.demo.v2";
+/** Previous demo key; removed on enter/exit so stale EGP state cannot linger. */
+export const LEGACY_DEMO_STORAGE_KEY = "mizan.demo.v1";
 /** Session storage key that remembers a dismissed demo banner. */
 export const DEMO_BANNER_KEY = "mizan.demo.banner.dismissed";
 /** Session storage handoff from demo mode to the sign-up form. */

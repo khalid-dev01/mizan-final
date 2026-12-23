@@ -48,9 +48,22 @@ export function convert(
   rates: Record<string, number>,
 ): number {
   if (from === to) return round2(amount);
-  const fromRate = rates[from] ?? SEED_RATES[from] ?? 1;
-  const toRate = rates[to] ?? SEED_RATES[to] ?? 1;
+  const fromRate = safeRate(from, rates);
+  const toRate = safeRate(to, rates);
   return round2((amount / fromRate) * toRate);
+}
+
+/**
+ * A currency missing from the FX payload (SDG, EGP, RWF and other non-ECB
+ * currencies are not published) or a zero/NaN rate falls back to the seeded
+ * mid-market rate, so conversion never renders NaN.
+ */
+function safeRate(code: CurrencyCode, rates: Record<string, number>): number {
+  const live = rates?.[code];
+  if (typeof live === "number" && Number.isFinite(live) && live > 0) return live;
+  const seeded = SEED_RATES[code];
+  if (typeof seeded === "number" && Number.isFinite(seeded) && seeded > 0) return seeded;
+  return 1;
 }
 
 export function rateBetween(
@@ -58,8 +71,8 @@ export function rateBetween(
   to: CurrencyCode,
   rates: Record<string, number>,
 ): number {
-  const fromRate = rates[from] ?? SEED_RATES[from] ?? 1;
-  const toRate = rates[to] ?? SEED_RATES[to] ?? 1;
+  const fromRate = safeRate(from, rates);
+  const toRate = safeRate(to, rates);
   return fromRate === 0 ? 0 : toRate / fromRate;
 }
 
