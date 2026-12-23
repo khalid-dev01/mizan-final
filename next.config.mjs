@@ -11,13 +11,34 @@ const remotePatterns = supabaseHostname
   ? [{ protocol: "https", hostname: supabaseHostname }]
   : [];
 
+// FX calls go to Frankfurter (lib/currency.ts). Add a custom endpoint origin
+// from NEXT_PUBLIC_FX_ENDPOINT when one is configured.
+const fxEndpoint =
+  process.env.NEXT_PUBLIC_FX_ENDPOINT?.trim() || "https://api.frankfurter.dev/v1/latest";
+let fxOrigin = "https://api.frankfurter.dev";
+try {
+  fxOrigin = new URL(fxEndpoint).origin;
+} catch {
+  fxOrigin = "https://api.frankfurter.dev";
+}
+
+const connectSrc = Array.from(
+  new Set([
+    "'self'",
+    "https://*.supabase.co",
+    "wss://*.supabase.co",
+    "https://api.frankfurter.dev",
+    fxOrigin,
+  ]),
+).join(" ");
+
 const csp = [
   "default-src 'self'",
   "script-src 'self' 'unsafe-inline' 'unsafe-eval'",
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob: https://*.supabase.co",
   "font-src 'self' data:",
-  "connect-src 'self' https://*.supabase.co wss://*.supabase.co",
+  `connect-src ${connectSrc}`,
   "worker-src 'self' blob:",
   "manifest-src 'self'",
   "frame-ancestors 'none'",
