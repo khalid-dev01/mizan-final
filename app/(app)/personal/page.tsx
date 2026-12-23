@@ -418,7 +418,7 @@ export default function PersonalPage() {
                         </span>
                       </div>
                       <ProgressBar value={budget.progress} tone={tone} />
-                      <p className="mt-1 text-[9.5px] tabular-nums text-faint">
+                      <p className="mt-1 text-[9.5px] tabular-nums text-faint" dir="ltr">
                         {formatMoney(budget.spent, base, locale, { compact: true })}
                         {" / "}
                         {formatMoney(budget.limit, base, locale, { compact: true })}

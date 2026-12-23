@@ -266,8 +266,8 @@ export async function DELETE(request: Request) {
 
   const { data: alert } = await admin.from("group_alerts").select("group_id").eq("id", id).maybeSingle();
   if (!alert) return respond(404, { error: "Not found." });
-  if (!(await memberRole(admin, (alert as { group_id: string }).group_id, user.id))) {
-    return respond(403, { error: "Members only." });
+  if (!(await isAdmin(admin, (alert as { group_id: string }).group_id, user.id))) {
+    return respond(403, { error: "Admins only." });
   }
 
   const { error: delErr } = await admin.from("group_alerts").delete().eq("id", id);

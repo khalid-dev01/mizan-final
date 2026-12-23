@@ -25,6 +25,7 @@ import { FadeIn } from "@/components/ui/motion";
 import { AUTH_MODE_KEY, DEMO_BANNER_KEY } from "@/lib/demo";
 import { formatMoney } from "@/lib/format";
 import { supabase } from "@/lib/supabase/client";
+import type { AuthChangeEvent } from "@supabase/supabase-js";
 import { supportHref } from "@/lib/support";
 import { useMizan } from "@/lib/store";
 import type { Locale } from "@/lib/types";
@@ -62,10 +63,27 @@ export default function AuthPage() {
 
   useEffect(() => {
     if (!hydrated) return;
+    const params = new URLSearchParams(window.location.search);
+    const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ""));
+    const isRecovery = params.get("type") === "recovery" || hashParams.get("type") === "recovery";
+    if (isRecovery) {
+      router.replace("/auth/update-password");
+      return;
+    }
     if (state.session.signedIn) {
       router.replace(state.profile.onboarded ? "/hub" : "/onboarding");
     }
   }, [hydrated, state.session.signedIn, state.profile.onboarded, router]);
+
+  // Route password-recovery sessions to the update-password screen instead of /hub.
+  useEffect(() => {
+    if (!cloudMode) return;
+    const client = supabase();
+    const { data: listener } = client.auth.onAuthStateChange((event: AuthChangeEvent) => {
+      if (event === "PASSWORD_RECOVERY") router.replace("/auth/update-password");
+    });
+    return () => listener.subscription.unsubscribe();
+  }, [cloudMode, router]);
 
   // Leaving demo mode sends the visitor here to create a real account.
   useEffect(() => {
@@ -333,6 +351,8 @@ export default function AuthPage() {
                   <div className="grid gap-3.5 sm:grid-cols-2">
                     <Field label={t("auth.name")} error={errors.name}>
                       <input
+                        id="auth-name"
+                        name="name"
                         className="field"
                         value={name}
                         onChange={(event) => setName(event.target.value)}
@@ -346,6 +366,8 @@ export default function AuthPage() {
                           @
                         </span>
                         <input
+                          id="auth-username"
+                          name="username"
                           className="field ps-8"
                           value={username}
                           onChange={(event) => setUsername(event.target.value)}
@@ -360,6 +382,8 @@ export default function AuthPage() {
 
                 <Field label={t("auth.email")} error={errors.email}>
                   <input
+                    id="auth-email"
+                    name="email"
                     className="field"
                     type="email"
                     value={email}
@@ -373,6 +397,8 @@ export default function AuthPage() {
                 <Field label={t("auth.password")} error={errors.password}>
                   <div className="relative">
                     <input
+                      id="auth-password"
+                      name="password"
                       className="field pe-11"
                       type={reveal ? "text" : "password"}
                       value={password}

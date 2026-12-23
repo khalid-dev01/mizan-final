@@ -4,7 +4,7 @@
  * Push payload: { title, body, url, icon, tag, locale, dir, actions, data }
  */
 
-const FALLBACK_URL = "/activity";
+const FALLBACK_URL = "/offline.html";
 const ICON = "/icons/icon-192.png";
 const OFFLINE_URL = "/offline.html";
 const OFFLINE_CACHE = "mizan-offline-v2";

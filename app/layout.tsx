@@ -18,7 +18,7 @@ const plexArabic = IBM_Plex_Sans_Arabic({
   variable: "--font-plex-arabic",
 });
 
-const APP_URL = process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000";
+const APP_URL = process.env.NEXT_PUBLIC_APP_URL || "https://mizan-final.vercel.app";
 
 export const metadata: Metadata = {
   metadataBase: new URL(APP_URL),
@@ -40,6 +40,21 @@ export const metadata: Metadata = {
     apple: [{ url: "/icons/apple-touch-icon.png", sizes: "180x180" }],
   },
   formatDetection: { telephone: false },
+  openGraph: {
+    title: "MIZAN — Money, in balance",
+    description: "نظام مالي شخصي ومشترك للعيش المشترك: محفظة خاصة، دفاتر منزلية، إيصالات وتسوية على مرحلتين مع سجل تدقيق غير قابل للتعديل.",
+    url: APP_URL,
+    siteName: "MIZAN",
+    images: [{ url: "/icons/icon-512.png", width: 512, height: 512, alt: "MIZAN" }],
+    locale: "ar",
+    type: "website",
+  },
+  twitter: {
+    card: "summary",
+    title: "MIZAN — Money, in balance",
+    description: "نظام مالي شخصي ومشترك للعيش المشترك.",
+    images: ["/icons/icon-512.png"],
+  },
   verification: {
     google: "S8STQy7EQVPuOn_zpgxiCJq0saUohAT1aZyhZ4OFBrU",
   },

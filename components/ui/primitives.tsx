@@ -20,7 +20,7 @@ import {
   X,
   type LucideIcon,
 } from "lucide-react";
-import { useEffect, type ReactNode } from "react";
+import { cloneElement, isValidElement, useEffect, useId, type ReactNode } from "react";
 import { initials } from "@/lib/format";
 import type { CategoryId } from "@/lib/types";
 import { cn, toneClasses, toneHex } from "@/lib/utils";
@@ -509,13 +509,22 @@ export function Field({
   children: ReactNode;
   className?: string;
 }) {
+  const generatedId = useId();
+  const childProps = (isValidElement(children) ? (children.props as { id?: string; name?: string }) : {}) ?? {};
+  const enhanced =
+    isValidElement(children) && !childProps.id
+      ? cloneElement(children as any, {
+          id: generatedId,
+          name: childProps.name ?? generatedId,
+        })
+      : children;
   return (
     <label className={cn("block", className)}>
       <span className="mb-1.5 flex items-baseline justify-between gap-2">
         <span className="text-[11px] font-medium uppercase tracking-[0.12em] text-faint">{label}</span>
         {hint && <span className="text-[10px] text-faint/80">{hint}</span>}
       </span>
-      {children}
+      {enhanced}
       {error && <span className="mt-1 block text-[11px] font-medium text-rose">{error}</span>}
     </label>
   );

@@ -25,7 +25,11 @@ export async function GET(request: NextRequest) {
   const tokenHash = searchParams.get("token_hash");
   const rawType = searchParams.get("type");
   const oauthError = searchParams.get("error");
-  const next = sanitizeNextPath(searchParams.get("next"));
+  const isRecovery = rawType === "recovery";
+  const next = sanitizeNextPath(
+    searchParams.get("next"),
+    isRecovery ? "/auth/update-password" : undefined,
+  );
 
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim();
   const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim();

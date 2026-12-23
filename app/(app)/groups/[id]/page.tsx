@@ -594,7 +594,7 @@ export default function GroupPage() {
                           />
                           <div className="min-w-0 flex-1">
                             <p className="truncate text-[11px] font-medium text-ink">{memberName(transfer.to)}</p>
-                            <p className="text-[10px] font-semibold tabular-nums text-rose">
+                            <p className="text-[10px] font-semibold tabular-nums text-rose" dir="ltr">
                               {formatMoney(transfer.amount, group.currency, locale)}
                             </p>
                           </div>

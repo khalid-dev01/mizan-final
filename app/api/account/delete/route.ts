@@ -268,7 +268,7 @@ export async function POST(request: NextRequest) {
 
     // Clear the now-dead session cookies on the response so the browser does
     // not keep sending a token for a deleted user.
-    let response = NextResponse.json({ ok: true }, { status: 200 });
+    const response = NextResponse.json({ ok: true }, { status: 200 });
     if (url && anonKey) {
       try {
         const ssr = createServerClient(url, anonKey, {
@@ -278,7 +278,6 @@ export async function POST(request: NextRequest) {
             },
             setAll(cookiesToSet) {
               cookiesToSet.forEach(({ name, value }) => request.cookies.set(name, value));
-              response = NextResponse.json({ ok: true }, { status: 200 });
               cookiesToSet.forEach(({ name, value, options }) =>
                 response.cookies.set(name, value, options),
               );

@@ -436,21 +436,35 @@ export function MizanProvider({ children }: { children: ReactNode }) {
       // Resolve the active Supabase session before the UI is allowed to treat
       // the workspace as hydrated, so guards never fire on a half-loaded state.
       if (cloudMode && !restoredDemo) {
-        const sessionCheck = await checkCloudSession();
-        if (cancelled) return;
-        if (sessionCheck.dead) {
-          try {
-            await supabase().auth.signOut({ scope: "local" });
-          } catch {
-            /* ignore */
-          }
-          setState((prev) => ({
-            ...prev,
-            session: { signedIn: false, email: null, mode: "cloud" },
-          }));
-        } else if (sessionCheck.user) {
-          await refreshFromCloudRef.current(true);
-          if (cancelled) return;
+        // Never let a hung/unreachable Supabase call keep the UI on the splash.
+        let timeoutId: number | null = null;
+        const timeoutPromise = new Promise<void>((resolve) => {
+          timeoutId = window.setTimeout(resolve, 9000);
+        });
+        try {
+          await Promise.race([
+            (async () => {
+              const sessionCheck = await checkCloudSession();
+              if (cancelled) return;
+              if (sessionCheck.dead) {
+                try {
+                  await supabase().auth.signOut({ scope: "local" });
+                } catch {
+                  /* ignore */
+                }
+                setState((prev) => ({
+                  ...prev,
+                  session: { signedIn: false, email: null, mode: "cloud" },
+                }));
+              } else if (sessionCheck.user) {
+                await refreshFromCloudRef.current(true);
+                if (cancelled) return;
+              }
+            })(),
+            timeoutPromise,
+          ]);
+        } finally {
+          if (timeoutId !== null) window.clearTimeout(timeoutId);
         }
       }
       if (!cancelled) setHydrated(true);
@@ -1227,10 +1241,22 @@ export function MizanProvider({ children }: { children: ReactNode }) {
     [state.fx.rates, state.profile.baseCurrency, syncCloud],
   );
 
+  const inFlightRef = useRef<Set<string>>(new Set());
+  const runLocked = useCallback((key: string, task: () => ActionResult): ActionResult => {
+    if (inFlightRef.current.has(key)) return { ok: false, reason: "pending" as const };
+    inFlightRef.current.add(key);
+    try {
+      return task();
+    } finally {
+      inFlightRef.current.delete(key);
+    }
+  }, []);
+
   /* --------------------------------- expenses --------------------------------- */
   const addExpense = useCallback<MizanContextValue["addExpense"]>(
-    (input) => {
-      const group = state.groups.find((g) => g.id === input.groupId);
+    (input) =>
+      runLocked("addExpense", () => {
+        const group = state.groups.find((g) => g.id === input.groupId);
       if (!group) return { ok: false, reason: "not-found" };
       if (!(input.amount > 0)) return { ok: false, reason: "amount" };
       if (input.participants.length === 0) return { ok: false, reason: "amount" };
@@ -1354,7 +1380,7 @@ export function MizanProvider({ children }: { children: ReactNode }) {
       });
 
       return { ok: true, id };
-    },
+      }),
     [
       cloudMode,
       makeAudit,
@@ -1368,8 +1394,9 @@ export function MizanProvider({ children }: { children: ReactNode }) {
   );
 
   const updateExpense = useCallback<MizanContextValue["updateExpense"]>(
-    (id, input) => {
-      const existing = state.expenses.find((e) => e.id === id);
+    (id, input) =>
+      runLocked("updateExpense", () => {
+        const existing = state.expenses.find((e) => e.id === id);
       if (!existing) return { ok: false, reason: "not-found" };
       if (existing.createdBy !== state.profile.id) return { ok: false, reason: "admin" };
       if (!(input.amount > 0)) return { ok: false, reason: "amount" };
@@ -1501,7 +1528,7 @@ export function MizanProvider({ children }: { children: ReactNode }) {
       });
 
       return { ok: true, id };
-    },
+      }),
     [
       cloudMode,
       makeAudit,
@@ -2068,8 +2095,9 @@ export function MizanProvider({ children }: { children: ReactNode }) {
 
   /* -------------------------------- settlements ------------------------------- */
   const requestSettlement = useCallback<MizanContextValue["requestSettlement"]>(
-    (input) => {
-      const group = state.groups.find((g) => g.id === input.groupId);
+    (input) =>
+      runLocked("requestSettlement", () => {
+        const group = state.groups.find((g) => g.id === input.groupId);
       if (!group) return { ok: false, reason: "not-found" };
       // Validate against the visible confirmed debt (direct or simplified)
       // minus pending outgoing requests so two overlapping partial settlements
@@ -2153,7 +2181,7 @@ export function MizanProvider({ children }: { children: ReactNode }) {
       });
 
       return { ok: true, id: settlement.id };
-    },
+      }),
     [
       cloudMode,
       makeAudit,
