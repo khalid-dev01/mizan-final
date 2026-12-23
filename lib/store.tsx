@@ -371,61 +371,93 @@ export function MizanProvider({ children }: { children: ReactNode }) {
   const ratesRef = useRef(state.fx.rates);
   ratesRef.current = state.fx.rates;
   const cloudMode = isCloudConfigured;
+  const refreshFromCloudRef = useRef<(silent?: boolean) => Promise<boolean | undefined>>(
+    async () => undefined,
+  );
 
   /* ---------------------------------- hydrate --------------------------------- */
   useEffect(() => {
-    try {
-      const restore = (raw: string | null) => {
-        if (!raw) return;
-        const parsed = JSON.parse(raw) as Partial<MizanState>;
-        if (!parsed.profile || !parsed.groups || !parsed.expenses) return;
-        setState((prev) => ({
-          ...prev,
-          ...parsed,
-          fx: { ...(parsed.fx ?? defaultFx), loading: false },
-          profile: {
-            ...prev.profile,
-            ...parsed.profile,
-            pin: cloudMode ? null : (parsed.profile?.pin ?? null),
-            pinEnabled: cloudMode ? false : Boolean(parsed.profile?.pinEnabled),
-          },
-          session: { ...prev.session, ...(parsed.session ?? {}) },
-          preferences: { ...prev.preferences, ...(parsed.preferences ?? {}) },
-          // States saved before Stage 2 have no visibility flag: default OFF.
-          groups: (parsed.groups ?? prev.groups).map((group) => ({
-            ...group,
-            publicBalances: Boolean(group.publicBalances),
-          })),
-        }));
-      };
-
-      if (cloudMode) {
-        // An active live-demo session is restored from its own local key and
-        // never calls Supabase.
-        const demoRaw = window.localStorage.getItem(DEMO_STORAGE_KEY);
-        const parsedDemo = demoRaw ? (JSON.parse(demoRaw) as Partial<MizanState>) : null;
-        if (parsedDemo?.session?.signedIn && parsedDemo.session.mode === "demo") {
-          document.cookie = `${DEMO_COOKIE}=${DEMO_COOKIE_VALUE}; path=/; max-age=604800; samesite=lax`;
-          restore(demoRaw);
-        } else {
-          // In cloud mode only device preferences live locally; the PIN hash
-          // lives in Supabase and is verified by the server routes.
-          const raw = window.localStorage.getItem(PREFS_KEY);
-          const parsed = raw ? (JSON.parse(raw) as { preferences?: Preferences }) : null;
+    let cancelled = false;
+    void (async () => {
+      let restoredDemo = false;
+      try {
+        const restore = (raw: string | null) => {
+          if (!raw) return;
+          const parsed = JSON.parse(raw) as Partial<MizanState>;
+          if (!parsed.profile || !parsed.groups || !parsed.expenses) return;
           setState((prev) => ({
             ...prev,
-            preferences: { ...prev.preferences, ...(parsed?.preferences ?? {}) },
-            profile: { ...prev.profile, pin: null, pinEnabled: false },
+            ...parsed,
+            fx: { ...(parsed.fx ?? defaultFx), loading: false },
+            profile: {
+              ...prev.profile,
+              ...parsed.profile,
+              pin: cloudMode ? null : (parsed.profile?.pin ?? null),
+              pinEnabled: cloudMode ? false : Boolean(parsed.profile?.pinEnabled),
+            },
+            session: { ...prev.session, ...(parsed.session ?? {}) },
+            preferences: { ...prev.preferences, ...(parsed.preferences ?? {}) },
+            // States saved before Stage 2 have no visibility flag: default OFF.
+            groups: (parsed.groups ?? prev.groups).map((group) => ({
+              ...group,
+              publicBalances: Boolean(group.publicBalances),
+            })),
+          }));
+        };
+
+        if (cloudMode) {
+          // An active live-demo session is restored from its own local key and
+          // never calls Supabase.
+          const demoRaw = window.localStorage.getItem(DEMO_STORAGE_KEY);
+          const parsedDemo = demoRaw ? (JSON.parse(demoRaw) as Partial<MizanState>) : null;
+          if (parsedDemo?.session?.signedIn && parsedDemo.session.mode === "demo") {
+            document.cookie = `${DEMO_COOKIE}=${DEMO_COOKIE_VALUE}; path=/; max-age=604800; samesite=lax`;
+            restore(demoRaw);
+            restoredDemo = true;
+          } else {
+            // In cloud mode only device preferences live locally; the PIN hash
+            // lives in Supabase and is verified by the server routes.
+            const raw = window.localStorage.getItem(PREFS_KEY);
+            const parsed = raw ? (JSON.parse(raw) as { preferences?: Preferences }) : null;
+            setState((prev) => ({
+              ...prev,
+              preferences: { ...prev.preferences, ...(parsed?.preferences ?? {}) },
+              profile: { ...prev.profile, pin: null, pinEnabled: false },
+              session: { signedIn: false, email: null, mode: "cloud" },
+            }));
+          }
+        } else {
+          restore(window.localStorage.getItem(STORAGE_KEY));
+        }
+      } catch {
+        /* corrupt or unavailable storage — seeded state is the fallback */
+      }
+      if (cancelled) return;
+      // Resolve the active Supabase session before the UI is allowed to treat
+      // the workspace as hydrated, so guards never fire on a half-loaded state.
+      if (cloudMode && !restoredDemo) {
+        const sessionCheck = await checkCloudSession();
+        if (cancelled) return;
+        if (sessionCheck.dead) {
+          try {
+            await supabase().auth.signOut({ scope: "local" });
+          } catch {
+            /* ignore */
+          }
+          setState((prev) => ({
+            ...prev,
             session: { signedIn: false, email: null, mode: "cloud" },
           }));
+        } else if (sessionCheck.user) {
+          await refreshFromCloudRef.current(true);
+          if (cancelled) return;
         }
-      } else {
-        restore(window.localStorage.getItem(STORAGE_KEY));
       }
-    } catch {
-      /* corrupt or unavailable storage — seeded state is the fallback */
-    }
-    setHydrated(true);
+      if (!cancelled) setHydrated(true);
+    })();
+    return () => {
+      cancelled = true;
+    };
   }, [cloudMode]);
 
   /* --------------------------------- persist --------------------------------- */
@@ -548,6 +580,8 @@ export function MizanProvider({ children }: { children: ReactNode }) {
     [cloudMode, toast],
   );
 
+  refreshFromCloudRef.current = refreshFromCloud;
+
   /** Runs a cloud mutation, reloads the workspace, and surfaces failures. */
   const syncCloud = useCallback(
     (task: (api: CloudApi) => Promise<unknown>, refresh = true) => {
@@ -602,19 +636,8 @@ export function MizanProvider({ children }: { children: ReactNode }) {
     void (async () => {
       const api = await cloudApi();
       if (cancelled) return;
-      const sessionCheck = await checkCloudSession();
-      if (cancelled) return;
-      if (sessionCheck.dead) {
-        try {
-          await supabase().auth.signOut({ scope: "local" });
-        } catch {
-          /* ignore */
-        }
-        setState((prev) => ({ ...prev, session: { signedIn: false, email: null, mode: "cloud" } }));
-      } else if (sessionCheck.user) {
-        await refreshFromCloud(true);
-      }
-      if (cancelled) return;
+      // Initial session resolution already happened during hydration; here we
+      // only keep the client in sync with later auth changes.
       unsubscribe = api.onAuthChange((signedIn) => {
         if (signedIn) void refreshFromCloud(true);
         else

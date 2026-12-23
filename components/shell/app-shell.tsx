@@ -32,7 +32,6 @@ import { AUTH_MODE_KEY, DEMO_BANNER_KEY } from "@/lib/demo";
 import { formatMoney } from "@/lib/format";
 import { countOwnedSpaces, resolvePlanStatus } from "@/lib/plans";
 import { useMizanActions, useMizanData, useMizanUi } from "@/lib/store";
-import { supabase } from "@/lib/supabase/client";
 import { cn } from "@/lib/utils";
 
 export function AppShell({ children }: { children: ReactNode }) {
@@ -105,7 +104,8 @@ export function AppShell({ children }: { children: ReactNode }) {
     const activeLocalOnly = !cloudMode && state.session.signedIn;
     if (activeDemo || activeLocalOnly) return;
     if (!state.session.signedIn) {
-      if (cloudMode) void supabase().auth.signOut({ scope: "local" }).catch(() => {});
+      // Cloud auth/session bootstrap resolves before `hydrated` becomes true, so
+      // this only runs once a missing session is confirmed (never sign out here).
       router.replace("/");
     } else if (!me.onboarded) router.replace("/onboarding");
   }, [hydrated, cloudMode, state.session.signedIn, state.session.mode, me.onboarded, router]);
