@@ -28,8 +28,12 @@ const PRIVACY: LegalSection[] = [
     heading: { en: "Data we store", ar: "البيانات التي نحفظها" },
     body: [
       {
-        en: "Account details: email address, display name and @username. Finance data you enter: personal wallet transactions, budgets, shared space bills, shares, settlements and audit entries. Optional files: receipt images you attach.",
-        ar: "بيانات الحساب: البريد الإلكتروني والاسم واسم @المستخدم. البيانات المالية التي تدخلها: معاملات المحفظة الشخصية والميزانيات وفواتير المساحات المشتركة والحصص والتسويات وسجل التدقيق. ملفات اختيارية: صور الإيصالات التي ترفقها.",
+        en: "Account details: your name and email address, from Google sign-in or email sign-up, plus your @username. Finance data you enter: personal wallet transactions, budgets, groups (shared spaces), expenses, shares, settlements and audit entries. Optional files: receipt images you attach.",
+        ar: "بيانات الحساب: اسمك وبريدك الإلكتروني من الدخول عبر Google أو التسجيل بالبريد، بالإضافة إلى اسم @المستخدم. البيانات المالية التي تدخلها: معاملات المحفظة الشخصية والميزانيات والمجموعات (المساحات المشتركة) والمصروفات والحصص والتسويات وسجل التدقيق. ملفات اختيارية: صور الإيصالات التي ترفقها.",
+      },
+      {
+        en: "Push notification subscriptions if you enable notifications. Your PIN, if you set one, is stored only as a protected hash on the server, never as plain text.",
+        ar: "اشتراكات الإشعارات الفورية إذا فعّلت الإشعارات. رمز PIN الخاص بك، إن عيّنته، يُحفظ فقط كبصمة محمية على الخادم وليس كنص صريح أبداً.",
       },
       {
         en: "Device preferences such as language, theme and whether a PIN lock is enabled are kept in your browser.",
@@ -38,11 +42,28 @@ const PRIVACY: LegalSection[] = [
     ],
   },
   {
-    heading: { en: "How we use it", ar: "كيف نستخدم البيانات" },
+    heading: { en: "How we use it and payments", ar: "كيف نستخدم البيانات والمدفوعات" },
     body: [
       {
         en: "We use this data only to run your wallet and shared ledgers, sign you in, send alerts you asked for, and keep the audit trail. We do not sell personal data or use it for advertising.",
         ar: "نستخدم هذه البيانات فقط لتشغيل محفظتك ودفاترك المشتركة وتسجيل دخولك وإرسال التنبيهات التي طلبتها وحفظ سجل التدقيق. لا نبيع البيانات الشخصية ولا نستخدمها للإعلانات.",
+      },
+      {
+        en: "There are currently no online payment gateways in MIZAN. Mizan Plus activation is manual only and happens outside the app.",
+        ar: "لا توجد حالياً بوابات دفع إلكترونية في ميزان. تفعيل ميزان بلس يدوي فقط ويتم خارج التطبيق.",
+      },
+    ],
+  },
+  {
+    heading: { en: "Third-party services", ar: "الخدمات الخارجية" },
+    body: [
+      {
+        en: "Supabase is used for authentication and the database. Vercel is used to host the app.",
+        ar: "نستخدم Supabase للمصادقة وقاعدة البيانات. ونستخدم Vercel لاستضافة التطبيق.",
+      },
+      {
+        en: "api.frankfurter.dev is used solely to fetch exchange rates. No personal data is sent to it.",
+        ar: "نستخدم api.frankfurter.dev فقط لجلب أسعار الصرف. لا تُرسل إليه أي بيانات شخصية.",
       },
     ],
   },
@@ -74,11 +95,11 @@ const PRIVACY: LegalSection[] = [
     ],
   },
   {
-    heading: { en: "Your choices", ar: "خياراتك" },
+    heading: { en: "Account and data deletion", ar: "حذف الحساب والبيانات" },
     body: [
       {
-        en: "You can update your profile or export statements from Settings. You can delete your account permanently once every shared balance is settled to zero.",
-        ar: "يمكنك تعديل ملفك أو تصدير الكشوف من الإعدادات. ويمكنك حذف حسابك نهائياً عندما تكون كل الأرصدة المشتركة صفراً.",
+        en: "You can delete your account permanently from Settings once every shared balance is settled to zero. You can also request deletion of your account or data by emailing our support address below. We will act on the request from the email linked to your account.",
+        ar: "يمكنك حذف حسابك نهائياً من الإعدادات عندما تكون كل الأرصدة المشتركة صفراً. ويمكنك أيضاً طلب حذف حسابك أو بياناتك بمراسلة بريد الدعم أدناه. سننفّذ الطلب من البريد المرتبط بحسابك.",
       },
     ],
   },

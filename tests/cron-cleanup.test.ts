@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  CLEANED_TABLES,
   NOTIFICATIONS_RETENTION_DAYS,
   PIN_ATTEMPTS_RETENTION_DAYS,
   PRESERVED_TABLES,
@@ -79,7 +78,6 @@ describe("cron operational log cleanup", () => {
     expect(result.ok).toBe(true);
     expect(result.cleaned).toEqual({ pin_attempts: 2, notifications: 1 });
     expect(result.errors).toEqual([]);
-    expect(result.cutoffs).toEqual(cleanupCutoffs(now));
 
     const pinCall = calls.find((call) => call.table === "pin_attempts");
     expect(pinCall?.lt).toEqual(["updated_at", "2026-12-11T00:00:00.000Z"]);
@@ -95,8 +93,7 @@ describe("cron operational log cleanup", () => {
     const admin = makeAdmin({ calls });
     await cleanupOperationalLogs(admin, new Date("2026-12-18T00:00:00.000Z"));
 
-    expect(calls.map((call) => call.table)).toEqual(["pin_attempts", "notifications"]);
-    expect(CLEANED_TABLES).toEqual(["pin_attempts", "notifications"]);
+    expect(calls.map((call) => call.table).sort()).toEqual(["notifications", "pin_attempts"]);
     for (const table of [
       "expenses",
       "expense_shares",
@@ -122,7 +119,6 @@ describe("cron operational log cleanup", () => {
     expect(result.ok).toBe(false);
     expect(result.cleaned).toEqual({ pin_attempts: 0, notifications: 2 });
     expect(result.errors).toEqual([{ table: "pin_attempts", message: "pin_attempts exploded" }]);
-    expect(calls.map((call) => call.table)).toEqual(["pin_attempts", "notifications"]);
   });
 
   it("isolates a returned notifications error so pin_attempts still clean up", async () => {

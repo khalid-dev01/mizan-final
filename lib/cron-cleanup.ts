@@ -22,8 +22,6 @@ export const PRESERVED_TABLES = [
   "push_subscriptions",
 ] as const;
 
-export const CLEANED_TABLES = ["pin_attempts", "notifications"] as const;
-
 export interface CleanupCutoffs {
   pinAttemptsBefore: string;
   notificationsBefore: string;
@@ -65,7 +63,7 @@ function errorMessage(error: unknown): string {
   if (error && typeof error === "object" && "message" in error) {
     return String((error as { message: unknown }).message);
   }
-  return error instanceof Error ? error.message : String(error);
+  return String(error);
 }
 
 /**

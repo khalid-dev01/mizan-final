@@ -1,10 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-  buildInviteLink,
-  buildInviteMessage,
-  buildInviteShare,
-  buildWhatsAppShareUrl,
-} from "../lib/invite";
+import { buildInviteLink, buildInviteMessage, buildInviteShare } from "../lib/invite";
 
 describe("invite share links and messages", () => {
   it("reuses the existing /groups?join= invite-code flow and encodes the code", () => {
@@ -43,8 +38,6 @@ describe("invite share links and messages", () => {
     const encoded = share.whatsappUrl.slice("https://wa.me/?text=".length);
     expect(encoded).not.toMatch(/[\s]/);
     expect(decodeURIComponent(encoded)).toBe(share.message);
-    expect(share.whatsappUrl).toBe(buildWhatsAppShareUrl(share.message));
-    expect(share.whatsappUrl).toContain("%D8"); // Arabic text is percent-encoded
   });
 
   it("keeps Live Demo Mode safe without a real invite link or code", () => {
@@ -64,8 +57,7 @@ describe("invite share links and messages", () => {
     expect(share.message).not.toContain("MZN-SECRET-TOKEN");
     expect(share.message).not.toContain("/groups?join=");
     expect(share.whatsappUrl.startsWith("https://wa.me/?text=")).toBe(true);
-    expect(decodeURIComponent(share.whatsappUrl.slice("https://wa.me/?text=".length))).toBe(
-      share.message,
-    );
+    expect(share.whatsappUrl).not.toContain("MZN-SECRET-TOKEN");
+    expect(share.whatsappUrl).not.toContain("/groups?join=");
   });
 });

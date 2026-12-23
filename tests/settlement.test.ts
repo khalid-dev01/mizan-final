@@ -245,23 +245,31 @@ describe("settlement trigger sanity (supabase/private_expenses.sql)", () => {
     new URL("../supabase/private_expenses.sql", import.meta.url),
     "utf8",
   );
+  const start = sql.indexOf("create or replace function public.settlements_before_write()");
+  const end = start === -1 ? -1 : sql.indexOf("$$;", start);
+  const trigger = start === -1 || end === -1 ? "" : sql.slice(start, end);
 
   it("guards overpay on INSERT only so confirming a pending row is never blocked", () => {
-    const insertIdx = sql.indexOf("if tg_op = 'INSERT' then");
-    const overpayIdx = sql.indexOf("MZN_SETTLEMENT_OVERPAY");
-    const updateIdx = sql.indexOf("if old.status <> 'pending' then");
+    expect(trigger).not.toBe("");
+    const insertIdx = trigger.indexOf("if tg_op = 'INSERT' then");
+    const overpayIdx = trigger.indexOf("MZN_SETTLEMENT_OVERPAY");
+    const updateIdx = trigger.indexOf("if old.status <> 'pending' then");
     expect(insertIdx).toBeGreaterThan(-1);
     expect(overpayIdx).toBeGreaterThan(insertIdx);
     // The overpay check sits before the UPDATE branch, inside the INSERT block.
     expect(updateIdx).toBeGreaterThan(overpayIdx);
-    expect(sql.match(/MZN_SETTLEMENT_OVERPAY/g)).toHaveLength(1);
+    expect(trigger.match(/MZN_SETTLEMENT_OVERPAY/g)).toHaveLength(1);
     // Generic error text: no payable amount can leak private debt.
-    expect(sql).not.toContain("payable %");
+    expect(trigger).not.toContain("payable %");
+    expect(trigger).toContain(
+      "raise exception 'MZN_SETTLEMENT_OVERPAY: amount exceeds the payable balance'",
+    );
   });
 
   it("serializes concurrent inserts per group and pair", () => {
-    expect(sql).toContain("pg_advisory_xact_lock");
-    expect(sql).toContain("hashtext(new.group_id::text || ':' || new.from_user::text)");
+    expect(trigger).toContain("pg_advisory_xact_lock");
+    expect(trigger).toContain("new.group_id::text || ':settlement'");
+    expect(trigger).toMatch(/hashtext\(new\.group_id::text \|\| ':' \|\| new\.from_user::text\)/);
   });
 
   it("supports simplified debts and filters private records in RPCs and triggers", () => {
@@ -301,11 +309,15 @@ describe("settlement parity with settlements_before_write()", () => {
       ...payment(A, B, 15, "pending"),
       isPrivate: true,
     };
+    const privateConfirmed = {
+      ...payment(A, B, 15, "confirmed"),
+      isPrivate: true,
+    };
 
     expect(
       payableForPair({
         expenses: [publicDebt, { ...privateDebt, isPrivate: true }],
-        settlements: [privatePending],
+        settlements: [privatePending, privateConfirmed],
         from: A,
         to: B,
         isPrivate: false,
