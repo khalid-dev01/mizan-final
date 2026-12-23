@@ -8,7 +8,9 @@ import {
   ImagePlus,
   Info,
   Lock,
+  Minus,
   Paperclip,
+  Plus,
   Tag,
   Users,
   Wallet,
@@ -16,11 +18,19 @@ import {
 } from "lucide-react";
 import { useMemo, useState, type FormEvent } from "react";
 import { Avatar, Badge, Field, Switch } from "@/components/ui/primitives";
-import { ceilToTenth, round2, splitEqually } from "@/lib/finance";
+import { ceilToTenth, computeSplit, round2 } from "@/lib/finance";
 import { categoryLabel, formatMoney } from "@/lib/format";
 import { useMizan } from "@/lib/store";
 import { formatAmountTyping, parseAmountInput } from "@/lib/settlement";
-import { CATEGORIES, CURRENCIES, type CategoryId, type CurrencyCode, type Expense, type Group } from "@/lib/types";
+import {
+  CATEGORIES,
+  CURRENCIES,
+  type CategoryId,
+  type CurrencyCode,
+  type Expense,
+  type Group,
+  type SplitMode,
+} from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 const todayInput = () => new Date().toISOString().slice(0, 10);
@@ -61,14 +71,73 @@ export function GroupExpenseForm({
   const [receiptFile, setReceiptFile] = useState<File | null>(null);
   const [deductPersonal, setDeductPersonal] = useState(expense?.deductPersonal ?? false);
   const [isPrivate, setIsPrivate] = useState(expense?.isPrivate ?? false);
+  const [shareMode, setShareMode] = useState<SplitMode>(expense?.shareMode ?? "equal");
+  const [shareCounts, setShareCounts] = useState<Record<string, number>>(() => ({
+    ...(expense?.shareMode === "shares" && expense.shareInput ? expense.shareInput : {}),
+  }));
+  const [exactText, setExactText] = useState<Record<string, string>>(() => {
+    if (expense?.shareMode !== "exact" || !expense.shareInput) return {};
+    const initialCurrency = group?.currency ?? "EGP";
+    const out: Record<string, string> = {};
+    for (const [key, value] of Object.entries(expense.shareInput)) {
+      if (typeof value === "number") out[key] = formatAmountTyping(String(value), initialCurrency);
+    }
+    return out;
+  });
+  const [shareNote, setShareNote] = useState(expense?.shareNote ?? "");
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [preview, setPreview] = useState<string | null>(null);
 
-  const amountValue = parseAmountInput(amount, group?.currency ?? "EGP");
+  const currency = group?.currency ?? "EGP";
+  const amountValue = parseAmountInput(amount, currency);
+  const shareMap = useMemo(() => {
+    const map: Record<string, number> = {};
+    for (const userId of participants) {
+      if (shareMode === "shares") {
+        map[userId] = shareCounts[userId] ?? 1;
+      } else if (shareMode === "exact") {
+        const text = exactText[userId] ?? "";
+        map[userId] = text.trim() ? parseAmountInput(text, currency) : Number.NaN;
+      }
+    }
+    return map;
+  }, [participants, shareCounts, exactText, shareMode, currency]);
   const split = useMemo(
-    () => splitEqually(amountValue || 0, participants.length ? participants : [paidBy], paidBy),
-    [amountValue, participants, paidBy],
+    () =>
+      computeSplit({
+        mode: shareMode,
+        total: amountValue || 0,
+        currency,
+        participants: participants.length ? participants : [paidBy],
+        paidBy,
+        shareInput: shareMode === "equal" ? null : shareMap,
+      }),
+    [shareMode, amountValue, currency, participants, paidBy, shareMap],
   );
+  const totalShares = participants.reduce((sum, id) => sum + (shareCounts[id] ?? 1), 0);
+  const exactAssigned = participants.reduce(
+    (sum, id) => sum + (Number.isFinite(shareMap[id]) ? shareMap[id] : 0),
+    0,
+  );
+  const exactRemaining = round2((Number.isFinite(amountValue) ? amountValue : 0) - exactAssigned);
+
+  const bumpShare = (userId: string, delta: number) => {
+    setShareCounts((prev) => {
+      const current = Number.isFinite(prev[userId]) ? prev[userId] : 1;
+      const next = Math.min(1000, Math.max(1, Math.trunc(current) + delta));
+      return { ...prev, [userId]: next };
+    });
+    setErrors((prev) => ({ ...prev, shares: "" }));
+  };
+  const changeExact = (userId: string, raw: string) => {
+    const formatted = formatAmountTyping(raw, currency);
+    setExactText((prev) => ({ ...prev, [userId]: formatted }));
+    setErrors((prev) => ({ ...prev, shares: "" }));
+  };
+  const changeShareMode = (mode: SplitMode) => {
+    setShareMode(mode);
+    setErrors((prev) => ({ ...prev, shares: "" }));
+  };
 
   const isMember = group?.members.some((m) => m.userId === me.id);
   const receiptRequired = group?.receiptPolicy === "mandatory";
@@ -109,8 +178,26 @@ export function GroupExpenseForm({
     if (!(amountValue > 0)) nextErrors.amount = t("form.invalidAmount");
     if (participants.length === 0) nextErrors.participants = t("form.invalidParticipants");
     if (receiptRequired && !receiptName) nextErrors.receipt = t("form.invalidReceipt");
+    if (
+      shareMode !== "equal" &&
+      amountValue > 0 &&
+      participants.length > 0 &&
+      !split.ok
+    ) {
+      nextErrors.shares =
+        split.error === "invalid-shares" ? t("form.invalidShares") : t("form.invalidExact");
+    }
     setErrors(nextErrors);
     if (Object.keys(nextErrors).length > 0) return;
+
+    const customInput: Record<string, number> | null =
+      shareMode === "shares"
+        ? Object.fromEntries(
+            participants.map((id) => [id, Math.max(1, Math.trunc(shareCounts[id] ?? 1))]),
+          )
+        : shareMode === "exact"
+          ? Object.fromEntries(participants.map((id) => [id, shareMap[id]]))
+          : null;
 
     const payload = {
       groupId: group.id,
@@ -125,12 +212,22 @@ export function GroupExpenseForm({
       receiptFile,
       deductPersonal: deductPersonal && paidBy === me.id,
       isPrivate,
+      shareMode,
+      shareNote: shareMode === "equal" ? null : shareNote.trim().slice(0, 120) || null,
+      shareInput: customInput,
     };
 
     const result = editing && expense ? updateExpense(expense.id, payload) : addExpense(payload);
 
     if (!result.ok) {
-      toast(result.reason === "admin" ? t("toast.notAllowed") : t("form.invalidAmount"), "warn");
+      toast(
+        result.reason === "admin"
+          ? t("toast.notAllowed")
+          : result.reason === "shares"
+            ? t("form.invalidSharesAmount")
+            : t("form.invalidAmount"),
+        "warn",
+      );
       return;
     }
     toast(editing ? t("toast.expenseEdited") : t("toast.expenseAdded"));
@@ -364,44 +461,142 @@ export function GroupExpenseForm({
 
       {/* split preview */}
       <div className="rounded-2xl border border-line/10 bg-sunken/50 p-3.5">
-        <div className="mb-2.5 flex items-center justify-between">
+        <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
           <span className="label">{t("form.splitPreview")}</span>
+          <div className="flex flex-wrap items-center gap-1 rounded-full border border-line/10 bg-surface/50 p-0.5">
+            {(["equal", "shares", "exact"] as SplitMode[]).map((mode) => (
+              <button
+                key={mode}
+                type="button"
+                onClick={() => changeShareMode(mode)}
+                className={cn(
+                  "rounded-full px-2.5 py-1 text-[10px] font-medium transition",
+                  shareMode === mode
+                    ? "bg-brand/15 text-brand"
+                    : "text-faint hover:text-ink",
+                )}
+              >
+                {mode === "equal"
+                  ? t("form.splitEqual")
+                  : mode === "shares"
+                    ? t("form.splitShares")
+                    : t("form.splitExact")}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className="mb-2.5 flex items-center justify-between">
+          <span className="text-[10px] text-faint">{t("form.splitMode")}</span>
           <Badge tone="brand">
-            {formatMoney(ceilToTenth(amountValue / Math.max(1, participants.length)), group.currency, locale)}
-            {" / "}
-            {t("common.member").toLowerCase()}
+            {shareMode === "equal" &&
+              `${formatMoney(ceilToTenth(amountValue / Math.max(1, participants.length)), group.currency, locale)} / ${t("common.member").toLowerCase()}`}
+            {shareMode === "shares" && t("form.sharesTotal", { n: totalShares })}
+            {shareMode === "exact" &&
+              (exactRemaining === 0
+                ? t("form.exactMatched")
+                : t("form.exactRemaining", {
+                    amount: formatMoney(exactRemaining, group.currency, locale),
+                  }))}
           </Badge>
         </div>
         <div className="space-y-1.5">
           {participants.map((userId) => {
             const member = group.members.find((m) => m.userId === userId);
-            const share = split.shares.find((s) => s.userId === userId)?.amount ?? 0;
+            const shareEntry = split.shares.find((s) => s.userId === userId);
+            const share = shareEntry?.amount ?? 0;
+            const count = shareCounts[userId] ?? 1;
             if (!member) return null;
             return (
-              <div key={userId} className="flex items-center justify-between text-[11px]">
-                <span className="flex items-center gap-2 text-muted">
+              <div key={userId} className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                <span className="flex min-w-0 items-center gap-2 text-muted">
                   <Avatar name={member.name} tone={member.avatarTone} size="xs" />
-                  {member.userId === me.id ? t("common.you") : member.name}
+                  <span className="truncate">
+                    {member.userId === me.id ? t("common.you") : member.name}
+                  </span>
                   {member.userId === paidBy && (
                     <span className="rounded-full bg-brand/10 px-1.5 py-0.5 text-[9px] font-medium text-brand">
                       {t("group.youPaid")}
                     </span>
                   )}
+                  {shareMode === "shares" && count > 1 && (
+                    <span className="rounded-full bg-amber/10 px-1.5 py-0.5 text-[9px] font-medium text-amber">
+                      {count === 1 ? t("form.shareCountOne") : t("form.shareCount", { n: count })}
+                    </span>
+                  )}
                 </span>
-                <span className="font-medium tabular-nums text-ink">
-                  {formatMoney(share, group.currency, locale)}
+                <span className="flex items-center gap-2">
+                  {shareMode === "shares" && (
+                    <span className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        aria-label="Remove share"
+                        onClick={() => bumpShare(userId, -1)}
+                        disabled={count <= 1}
+                        className="flex h-6 w-6 items-center justify-center rounded-full border border-line/10 text-faint transition hover:border-brand/40 hover:text-brand disabled:cursor-not-allowed disabled:opacity-35"
+                      >
+                        <Minus size={10} />
+                      </button>
+                      <span className="min-w-4 text-center text-[10px] font-semibold tabular-nums text-ink">
+                        {count}
+                      </span>
+                      <button
+                        type="button"
+                        aria-label={t("form.guestAdd")}
+                        title={t("form.guestAdd")}
+                        onClick={() => bumpShare(userId, 1)}
+                        disabled={count >= 1000}
+                        className="flex h-6 items-center gap-1 rounded-full border border-line/10 px-2 text-[9.5px] font-medium text-muted transition hover:border-brand/40 hover:text-brand disabled:cursor-not-allowed disabled:opacity-35"
+                      >
+                        <Plus size={10} /> {t("form.guestAdd")}
+                      </button>
+                    </span>
+                  )}
+                  {shareMode === "exact" && (
+                    <input
+                      className="field !w-24 !px-2 !py-1 text-end text-[11px] tabular-nums"
+                      inputMode={group.currency === "RWF" ? "numeric" : "decimal"}
+                      value={exactText[userId] ?? ""}
+                      onChange={(event) => changeExact(userId, event.target.value)}
+                      placeholder={group.currency === "RWF" ? "0" : "0.00"}
+                      dir="ltr"
+                    />
+                  )}
+                  <span className="min-w-16 text-end font-medium tabular-nums text-ink">
+                    {formatMoney(share, group.currency, locale)}
+                  </span>
                 </span>
               </div>
             );
           })}
         </div>
+        {shareMode === "shares" && (
+          <div className="mt-2.5">
+            <Field label={t("form.guestNote")} hint={t("common.optional")}>
+              <input
+                className="field !py-2 text-[11px]"
+                value={shareNote}
+                maxLength={120}
+                onChange={(event) => setShareNote(event.target.value)}
+                placeholder={t("form.guestNotePlaceholder")}
+              />
+            </Field>
+            <p className="mt-1 text-[9.5px] text-faint">{t("form.guestNoteHint")}</p>
+          </div>
+        )}
+        {errors.shares && (
+          <p className="mt-2 flex items-center gap-1.5 text-[10.5px] font-medium text-rose">
+            <CircleAlert size={11} /> {errors.shares}
+          </p>
+        )}
         <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-line/10 pt-2.5">
           <span className="flex items-center gap-1.5 text-[10px] text-faint">
             <Info size={10} />
-            {t("form.roundingNote", {
-              step: formatMoney(0.1, group.currency, locale),
-              delta: formatMoney(split.roundingDelta, group.currency, locale),
-            })}
+            {shareMode === "equal"
+              ? t("form.roundingNote", {
+                  step: formatMoney(0.1, group.currency, locale),
+                  delta: formatMoney(split.roundingDelta, group.currency, locale),
+                })
+              : t("form.shareModeNote")}
           </span>
           <span className="text-[10px] font-semibold tabular-nums text-jade">
             Σ {formatMoney(round2(amountValue), group.currency, locale)}

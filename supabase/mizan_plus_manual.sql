@@ -56,14 +56,24 @@ language plpgsql
 set search_path = public, pg_temp
 as $$
 declare
-  v_role text := coalesce(
-    nullif(current_setting('request.jwt.claim.role', true), ''),
-    nullif(current_setting('request.jwt.claims', true)::jsonb ->> 'role', ''),
-    ''
-  );
+  v_role text := coalesce(nullif(current_setting('request.jwt.claim.role', true), ''), '');
 begin
+  -- Parse request.jwt.claims defensively: a missing or malformed claim must
+  -- never break a normal profile update.
+  if v_role = '' then
+    begin
+      v_role := coalesce(
+        nullif(current_setting('request.jwt.claims', true), '')::jsonb ->> 'role',
+        ''
+      );
+    exception when others then
+      v_role := '';
+    end;
+  end if;
+
   -- Trusted sessions: service_role requests and direct SQL Editor / owner
   -- sessions (where auth.uid() is null). Authenticated users carry auth.uid().
+  -- Only the two plan columns are protected; safe profile columns still update.
   if auth.uid() is not null and v_role not in ('service_role', 'supabase_admin') then
     if new.plan is distinct from old.plan
        or new.plan_expires_at is distinct from old.plan_expires_at then
@@ -80,10 +90,14 @@ create trigger profiles_protect_plan
   for each row execute function public.profiles_protect_plan();
 
 -- Column privilege guard: even if a table-level UPDATE grant is ever added,
--- clients never get column-level UPDATE on the plan fields.
+-- clients never get column-level UPDATE on the plan fields. The safe profile
+-- columns granted by schema.sql stay writable by their owner.
 revoke update (plan, plan_expires_at) on public.profiles from authenticated;
 revoke update (plan, plan_expires_at) on public.profiles from anon;
 revoke all on public.profiles from anon;
+grant update (username, display_name, avatar_url, avatar_tone, base_currency,
+              pin_enabled, onboarded)
+  on public.profiles to authenticated;
 
 -- ---------------------------------------------------------------------------
 -- 3. Manual upgrade requests
@@ -250,10 +264,15 @@ begin
     raise exception 'give the space a name of at least 2 characters';
   end if;
 
+  -- Serialize concurrent create_space calls per user, then lock the caller's
+  -- profile row, so two parallel requests cannot both pass the Free limit.
+  perform pg_advisory_xact_lock(hashtext('mizan:create_space:' || auth.uid()::text));
+
   select p.plan, p.plan_expires_at
     into v_plan, v_expires
   from public.profiles p
-  where p.id = auth.uid();
+  where p.id = auth.uid()
+  for update;
 
   if not (
     coalesce(v_plan, 'free') = 'plus'
@@ -292,6 +311,14 @@ begin
 
   return gid;
 end $$;
+
+-- Space creation must go strictly through create_space(). schema.sql already
+-- has no INSERT policy/grant for groups; these lines harden any project whose
+-- grants drifted. create_space() is SECURITY DEFINER and unaffected.
+drop policy if exists groups_insert on public.groups;
+revoke insert on public.groups from authenticated;
+revoke insert on public.groups from anon;
+revoke insert on public.groups from public;
 
 revoke all on function public.create_space(text, public.currency_code, public.receipt_policy, text, text) from public;
 revoke all on function public.create_space(text, public.currency_code, public.receipt_policy, text, text) from anon;

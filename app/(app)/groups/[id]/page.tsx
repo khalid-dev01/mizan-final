@@ -1107,6 +1107,17 @@ function ExpenseRow({
   const meta = categoryMeta(expense.category);
   const payerTone = group.members.find((m) => m.userId === expense.paidBy)?.avatarTone;
   const myShare = expense.shares.find((share) => share.userId === myId)?.amount ?? 0;
+  const customSplit = Boolean(expense.shareMode && expense.shareMode !== "equal");
+  const shareNote = expense.shareNote?.trim() || null;
+  const shareCountLabel = (count: number) =>
+    locale === "ar"
+      ? count === 1
+        ? "نصيب واحد"
+        : `${count} أنصبة`
+      : count === 1
+        ? "1 share"
+        : `${count} shares`;
+  const guestNoun = locale === "ar" ? "ضيف" : "Guest";
 
   return (
     <li className="group flex items-start gap-3 px-4 py-3.5 transition hover:bg-raised/30 sm:px-5">
@@ -1140,17 +1151,27 @@ function ExpenseRow({
           <span>·</span>
           <span>{categoryLabel(expense.category, locale)}</span>
           <span>·</span>
-          <span>
-            {t("group.perHead", {
-              amount: formatMoney(
-                expense.shares.find((share) => share.userId !== expense.paidBy)?.amount ??
-                  expense.shares[0]?.amount ??
-                  0,
-                expense.currency,
-                locale,
-              ),
-            })}
-          </span>
+          {customSplit ? (
+            <span>
+              {expense.shareMode === "exact"
+                ? t("form.splitExact")
+                : t("form.sharesTotal", {
+                    n: expense.shares.reduce((sum, share) => sum + (share.shareCount ?? 1), 0),
+                  })}
+            </span>
+          ) : (
+            <span>
+              {t("group.perHead", {
+                amount: formatMoney(
+                  expense.shares.find((share) => share.userId !== expense.paidBy)?.amount ??
+                    expense.shares[0]?.amount ??
+                    0,
+                  expense.currency,
+                  locale,
+                ),
+              })}
+            </span>
+          )}
           {expense.roundingDelta > 0 && (
             <span className="rounded-full bg-brand/[0.08] px-1.5 py-0.5 font-medium text-brand/90">
               {t("group.rounding", { amount: formatMoney(expense.roundingDelta, expense.currency, locale) })}
@@ -1168,17 +1189,50 @@ function ExpenseRow({
               />
             </span>
           ))}
-          <span className="ms-1 text-[9px] text-faint">
-            {expense.participants.length} ×{" "}
-            {formatMoney(
-              expense.shares.find((share) => share.userId !== expense.paidBy)?.amount ??
-                expense.shares[0]?.amount ??
-                0,
-              expense.currency,
-              locale,
-            )}
-          </span>
+          {customSplit ? (
+            <span className="ms-1 text-[9px] text-faint">
+              {expense.participants.length} ·{" "}
+              {expense.shareMode === "exact" ? t("form.splitExact") : t("form.splitShares")}
+            </span>
+          ) : (
+            <span className="ms-1 text-[9px] text-faint">
+              {expense.participants.length} ×{" "}
+              {formatMoney(
+                expense.shares.find((share) => share.userId !== expense.paidBy)?.amount ??
+                  expense.shares[0]?.amount ??
+                  0,
+                expense.currency,
+                locale,
+              )}
+            </span>
+          )}
         </div>
+        {customSplit && (
+          <div className="mt-1.5 flex flex-wrap gap-x-2.5 gap-y-1 text-[9.5px] text-muted">
+            {expense.shares.map((share) => {
+              const count = share.shareCount ?? 1;
+              const showGuest = expense.shareMode === "shares" && count > 1;
+              return (
+                <span key={share.userId} className="tabular-nums">
+                  {share.userId === myId ? t("common.you") : memberName(share.userId)}:{" "}
+                  {formatMoney(share.amount, expense.currency, locale)}{" "}
+                  {showGuest && (
+                    <span className="text-faint">
+                      ({shareCountLabel(count)}
+                      {shareNote ? ` — ${shareNote}` : ""})
+                    </span>
+                  )}
+                </span>
+              );
+            })}
+            {expense.shareMode === "shares" && shareNote &&
+              !expense.shares.some((share) => (share.shareCount ?? 1) > 1) && (
+                <span className="rounded-full bg-amber/10 px-1.5 py-0.5 text-[8.5px] font-medium text-amber">
+                  {guestNoun}: {shareNote}
+                </span>
+              )}
+          </div>
+        )}
       </div>
       <div className="flex shrink-0 flex-col items-end gap-1">
         {expense.isPrivate && <PrivateBadge />}
@@ -1312,6 +1366,9 @@ function AuditRow({ entry, currency }: { entry: AuditEntry; currency: CurrencyCo
             <span className="ms-1 font-semibold tabular-nums">
               {formatMoney(after.amount, currency, locale)}
             </span>
+          )}
+          {typeof after?.share_note === "string" && after.share_note && (
+            <span className="ms-1 text-muted">· {after.share_note}</span>
           )}
         </p>
         {monetary && (

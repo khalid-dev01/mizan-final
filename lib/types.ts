@@ -2,6 +2,7 @@ export type Locale = "en" | "ar";
 export type ThemeMode = "dark" | "light" | "system";
 export type Dir = "ltr" | "rtl";
 export type PlanTier = "free" | "plus";
+export type SplitMode = "equal" | "shares" | "exact";
 
 export type CurrencyCode = "EGP" | "USD" | "EUR" | "GBP" | "SAR" | "AED" | "RWF" | "SDG";
 
@@ -135,6 +136,8 @@ export interface Group {
 export interface ExpenseShare {
   userId: string;
   amount: number;
+  /** Share weight for By-Shares splits (default 1 for equal/exact shares). */
+  shareCount?: number;
 }
 
 export interface Expense {
@@ -163,6 +166,12 @@ export interface Expense {
   deductPersonal: boolean;
   /** visible only to the creator, payer, split participants and space admins */
   isPrivate?: boolean;
+  /** Split mode: equal (default), shares or exact amounts. */
+  shareMode?: SplitMode;
+  /** Optional guest / share label. Lives on the protected expense row. */
+  shareNote?: string | null;
+  /** Per-participant weights (shares) or amounts (exact), keyed by user id. */
+  shareInput?: Record<string, number> | null;
 }
 
 export type SettlementStatus = "pending" | "confirmed" | "declined";

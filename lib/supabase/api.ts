@@ -86,6 +86,7 @@ interface GroupRow {
 interface ShareRow {
   user_id: string;
   amount: number | string;
+  share_count?: number | null;
 }
 
 interface ExpenseRow {
@@ -108,6 +109,9 @@ interface ExpenseRow {
   edited_at: string | null;
   edit_count: number;
   is_private?: boolean | null;
+  share_mode?: "equal" | "shares" | "exact" | null;
+  share_note?: string | null;
+  share_input?: Record<string, number> | null;
   expense_shares: ShareRow[] | null;
 }
 
@@ -334,6 +338,9 @@ function mapExpenseRow(row: ExpenseRow, receiptUrl: string | null): Expense {
     shares: (row.expense_shares ?? []).map((share) => ({
       userId: share.user_id,
       amount: num(share.amount),
+      ...(share.share_count !== undefined && share.share_count !== null
+        ? { shareCount: Number(share.share_count) }
+        : {}),
     })),
     roundingDelta: num(row.rounding_delta),
     date: noon(row.expense_date),
@@ -346,6 +353,9 @@ function mapExpenseRow(row: ExpenseRow, receiptUrl: string | null): Expense {
     editCount: row.edit_count ?? 0,
     deductPersonal: row.deduct_personal,
     isPrivate: Boolean(row.is_private),
+    shareMode: row.share_mode === "shares" || row.share_mode === "exact" ? row.share_mode : "equal",
+    shareNote: row.share_note ?? null,
+    shareInput: row.share_input ?? null,
   };
 }
 
@@ -526,7 +536,7 @@ async function fetchWorkspaceLegacy(
         .select(
           "id,group_id,title,description,category,amount,currency,paid_by,participants,rounding_delta," +
             "receipt_path,receipt_name,deduct_personal,expense_date,created_at,created_by,edited_at,edit_count," +
-            "is_private,expense_shares(user_id,amount)",
+            "is_private,share_mode,share_note,share_input,expense_shares(user_id,amount,share_count)",
         )
         .order("expense_date", { ascending: false })
         .limit(limits.expenses),
@@ -661,6 +671,9 @@ export interface ExpenseWrite {
   receiptPath: string | null;
   deductPersonal: boolean;
   isPrivate?: boolean;
+  shareMode?: "equal" | "shares" | "exact";
+  shareNote?: string | null;
+  shareInput?: Record<string, number> | null;
 }
 
 export async function uploadReceipt(file: File, groupId: string, expenseId: string): Promise<string> {
@@ -692,8 +705,14 @@ export async function insertExpense(write: ExpenseWrite): Promise<void> {
     expense_date: write.date.slice(0, 10),
     created_by: me.id,
     is_private: Boolean(write.isPrivate),
+    share_mode: write.shareMode ?? "equal",
+    share_note: write.shareNote?.trim() || null,
+    share_input: write.shareMode && write.shareMode !== "equal" ? write.shareInput ?? null : null,
   });
-  if (error) fail(error, "Could not save the bill");
+  if (error) {
+    if (error.message.includes("MZN_INVALID_SHARES")) throw new CloudError("MZN_INVALID_SHARES");
+    fail(error, "Could not save the bill");
+  }
 }
 
 export async function updateExpenseRow(id: string, write: Omit<ExpenseWrite, "id">): Promise<void> {
@@ -711,9 +730,15 @@ export async function updateExpenseRow(id: string, write: Omit<ExpenseWrite, "id
       deduct_personal: write.deductPersonal,
       expense_date: write.date.slice(0, 10),
       is_private: Boolean(write.isPrivate),
+      share_mode: write.shareMode ?? "equal",
+      share_note: write.shareNote?.trim() || null,
+      share_input: write.shareMode && write.shareMode !== "equal" ? write.shareInput ?? null : null,
     })
     .eq("id", id);
-  if (error) fail(error, "Could not save your changes");
+  if (error) {
+    if (error.message.includes("MZN_INVALID_SHARES")) throw new CloudError("MZN_INVALID_SHARES");
+    fail(error, "Could not save your changes");
+  }
 }
 
 export async function saveMirror(

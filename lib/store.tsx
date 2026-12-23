@@ -12,7 +12,7 @@ import {
 } from "react";
 import type { BiometricRecord } from "./biometrics";
 import { fetchLiveRates, convert, SEED_RATES } from "./currency";
-import { computeBalances, openBalanceFor, round2, splitEqually } from "./finance";
+import { computeBalances, computeSplit, openBalanceFor, round2, splitEqually } from "./finance";
 import { payableForPair, validateSettlementAmount } from "./settlement";
 import { visibleRecordsForGroup } from "./privacy";
 import { detachPushDevice, sendGroupPush } from "./push";
@@ -53,6 +53,7 @@ import type {
   Profile,
   ReceiptPolicy,
   Settlement,
+  SplitMode,
   ThemeMode,
 } from "./types";
 import { uid } from "./utils";
@@ -105,6 +106,12 @@ export interface NewExpenseInput {
   isPrivate?: boolean;
   /** Only uploaded in cloud mode; demo keeps the filename locally. */
   receiptFile?: File | null;
+  /** Split mode: equal (default), shares or exact amounts. */
+  shareMode?: SplitMode;
+  /** Optional guest / share label, stored on the protected expense row. */
+  shareNote?: string | null;
+  /** Weights (shares) or exact amounts (exact) keyed by user id. */
+  shareInput?: Record<string, number> | null;
 }
 
 export interface NewPersonalInput {
@@ -143,6 +150,7 @@ interface ActionResult {
     | "last-admin"
     | "balances"
     | "plan"
+    | "shares"
     | "pending";
   id?: string;
 }
@@ -1157,8 +1165,24 @@ export function MizanProvider({ children }: { children: ReactNode }) {
       if (!(input.amount > 0)) return { ok: false, reason: "amount" };
       if (input.participants.length === 0) return { ok: false, reason: "amount" };
 
+      const shareMode = input.shareMode ?? "equal";
+      const shareNote =
+        shareMode !== "equal" && input.shareNote?.trim()
+          ? input.shareNote.trim().slice(0, 120)
+          : null;
+      const shareInput = shareMode !== "equal" ? input.shareInput ?? null : null;
+      const split = computeSplit({
+        mode: shareMode,
+        total: input.amount,
+        currency: group.currency,
+        participants: input.participants,
+        paidBy: input.paidBy,
+        shareInput,
+      });
+      if (!split.ok) return { ok: false, reason: "shares" };
+      const { shares, roundingDelta } = split;
+
       const id = cloudMode ? crypto.randomUUID() : uid("exp");
-      const { shares, roundingDelta } = splitEqually(input.amount, input.participants, input.paidBy);
       const expense: Expense = {
         id,
         groupId: group.id,
@@ -1181,6 +1205,9 @@ export function MizanProvider({ children }: { children: ReactNode }) {
         editCount: 0,
         deductPersonal: input.deductPersonal,
         isPrivate: Boolean(input.isPrivate),
+        shareMode,
+        shareNote,
+        shareInput,
       };
 
       const mirror = buildPersonalMirror(state, expense, null);
@@ -1205,6 +1232,8 @@ export function MizanProvider({ children }: { children: ReactNode }) {
                 amount: expense.amount,
                 currency: expense.currency,
                 participants: expense.participants.length,
+                share_mode: shareMode,
+                share_note: shareNote,
               },
             }),
             ...prev.audit,
@@ -1213,7 +1242,7 @@ export function MizanProvider({ children }: { children: ReactNode }) {
             makeNotification({
               kind: "expense.created",
               title: `New bill in ${group.name}`,
-              body: `${prev.profile.name} logged ${expense.title} · ${expense.currency} ${expense.amount}`,
+              body: `${prev.profile.name} logged ${expense.title} · ${expense.currency} ${expense.amount}${shareNote ? ` · ${shareNote}` : ""}`,
               groupId: group.id,
               actorName: prev.profile.name,
             }),
@@ -1240,6 +1269,9 @@ export function MizanProvider({ children }: { children: ReactNode }) {
           receiptPath,
           deductPersonal: expense.deductPersonal,
           isPrivate: expense.isPrivate,
+          shareMode: expense.shareMode,
+          shareNote: expense.shareNote,
+          shareInput: expense.shareInput,
         });
         await api.saveMirror(mirror, state.profile.baseCurrency, id);
         // External Web Push to the other members' devices (best effort).
@@ -1274,7 +1306,22 @@ export function MizanProvider({ children }: { children: ReactNode }) {
       const group = state.groups.find((g) => g.id === existing.groupId);
       if (!group) return { ok: false, reason: "not-found" };
 
-      const { shares, roundingDelta } = splitEqually(input.amount, input.participants, input.paidBy);
+      const shareMode = input.shareMode ?? "equal";
+      const shareNote =
+        shareMode !== "equal" && input.shareNote?.trim()
+          ? input.shareNote.trim().slice(0, 120)
+          : null;
+      const shareInput = shareMode !== "equal" ? input.shareInput ?? null : null;
+      const split = computeSplit({
+        mode: shareMode,
+        total: input.amount,
+        currency: group.currency,
+        participants: input.participants,
+        paidBy: input.paidBy,
+        shareInput,
+      });
+      if (!split.ok) return { ok: false, reason: "shares" };
+      const { shares, roundingDelta } = split;
       const updated: Expense = {
         ...existing,
         title: input.title.trim(),
@@ -1295,6 +1342,9 @@ export function MizanProvider({ children }: { children: ReactNode }) {
         receiptPath: input.receiptName ? existing.receiptPath ?? null : null,
         deductPersonal: input.deductPersonal,
         isPrivate: Boolean(input.isPrivate),
+        shareMode,
+        shareNote,
+        shareInput,
         editedAt: new Date().toISOString(),
         editCount: existing.editCount + 1,
       };
@@ -1327,12 +1377,16 @@ export function MizanProvider({ children }: { children: ReactNode }) {
                 amount: existing.amount,
                 currency: existing.currency,
                 participants: existing.participants.length,
+                share_mode: existing.shareMode ?? "equal",
+                share_note: existing.shareNote ?? null,
               },
               after: {
                 title: updated.title,
                 amount: updated.amount,
                 currency: updated.currency,
                 participants: updated.participants.length,
+                share_mode: shareMode,
+                share_note: shareNote,
               },
             }),
             ...prev.audit,
@@ -1369,6 +1423,9 @@ export function MizanProvider({ children }: { children: ReactNode }) {
           receiptPath,
           deductPersonal: updated.deductPersonal,
           isPrivate: updated.isPrivate,
+          shareMode: updated.shareMode,
+          shareNote: updated.shareNote,
+          shareInput: updated.shareInput,
         });
         await api.saveMirror(mirror, state.profile.baseCurrency, existing.id);
       });

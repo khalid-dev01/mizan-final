@@ -35,6 +35,10 @@ describe("mizan_plus_manual.sql static sanity", () => {
     expect(lower).toMatch(/if auth\.uid\(\) is not null/);
     expect(lower).toContain("'service_role'");
     expect(lower).toMatch(/revoke update \(plan, plan_expires_at\) on public\.profiles from authenticated/);
+    // Safe profile columns stay writable and malformed JWT claims are handled.
+    expect(lower).toContain("grant update (username, display_name, avatar_url, avatar_tone, base_currency,");
+    expect(lower).toMatch(/exception when others then\s+v_role := '';/);
+    expect(lower).not.toMatch(/revoke update \([^)]*display_name/);
   });
 
   it("creates upgrade_requests with RLS and no client update/delete", () => {
@@ -78,6 +82,14 @@ describe("mizan_plus_manual.sql static sanity", () => {
     expect(myProfileBlock).toContain("is_plus boolean");
     expect(myProfileBlock).toContain("p.plan_expires_at > now()");
     expect(lower).toContain("grant execute on function public.my_profile() to authenticated");
+    expect(lower).toContain("revoke all on function public.my_profile() from public");
+    expect(lower).toContain("revoke all on function public.my_profile() from anon");
+    // Safe upgrade on an existing DB: old return signature is dropped first.
+    expect(lower).toContain("drop function if exists public.my_profile();");
+    const dropAt = lower.indexOf("drop function if exists public.my_profile();");
+    const createAt = lower.indexOf("create function public.my_profile()");
+    expect(dropAt).toBeGreaterThan(-1);
+    expect(createAt).toBeGreaterThan(dropAt);
   });
 
   it("enforces the Free space limit in create_space without blocking joins", () => {
@@ -85,6 +97,23 @@ describe("mizan_plus_manual.sql static sanity", () => {
     expect(lower).toContain("mzn_plan_limit");
     expect(lower).toContain("where g.created_by = auth.uid()");
     expect(lower).toMatch(/if v_owned >= 1 then/);
+    // Active Plus expiry only, not plan = 'plus' alone.
+    expect(lower).toMatch(/p\.plan = 'plus'\s+and \(p\.plan_expires_at is null or p\.plan_expires_at > now\(\)\)/);
+    // Per-user transaction lock before counting owned spaces.
+    expect(lower).toContain("perform pg_advisory_xact_lock(hashtext('mizan:create_space:' || auth.uid()::text));");
+    expect(lower).toMatch(/where p\.id = auth\.uid\(\)\s+for update;/);
+    const createStart = lower.indexOf("create or replace function public.create_space");
+    const createBlock = createStart === -1 ? "" : lower.slice(createStart, lower.indexOf("$$;", createStart));
+    expect(createBlock.indexOf("pg_advisory_xact_lock")).toBeGreaterThan(-1);
+    expect(createBlock.indexOf("for update")).toBeGreaterThan(-1);
+    const countAt = createBlock.indexOf("select count(*)");
+    expect(countAt).toBeGreaterThan(-1);
+    expect(createBlock.indexOf("pg_advisory_xact_lock")).toBeLessThan(countAt);
+    expect(createBlock.indexOf("for update")).toBeLessThan(countAt);
+    // Direct group INSERT is blocked; creation goes through create_space().
+    expect(lower).toContain("drop policy if exists groups_insert on public.groups");
+    expect(lower).toContain("revoke insert on public.groups from authenticated");
+    expect(lower).toContain("revoke insert on public.groups from anon");
     // Never redefines join_group_by_code, get_workspace, settlements_before_write, audit_action or private filters.
     expect(lower).not.toMatch(/create (or replace )?function public\.join_group_by_code/);
     expect(lower).not.toMatch(/create (or replace )?function public\.get_workspace/);

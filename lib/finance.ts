@@ -1,4 +1,5 @@
-import type { Expense, ExpenseShare, Settlement } from "./types";
+import type { CurrencyCode, Expense, ExpenseShare, Settlement, SplitMode } from "./types";
+import { currencyMeta } from "./types";
 
 export const round2 = (n: number): number => Math.round((n + Number.EPSILON) * 100) / 100;
 
@@ -49,6 +50,161 @@ export function splitEqually(
   }));
 
   return { shares, perHead, roundingDelta: round2(perHead * n - total) };
+}
+
+/* --------------------------- custom split modes ---------------------------- */
+
+export type CustomSplitError = "invalid-shares" | "invalid-amounts" | "sum-mismatch";
+
+export interface CustomSplitResult {
+  ok: boolean;
+  shares: ExpenseShare[];
+  roundingDelta: number;
+  error?: CustomSplitError;
+}
+
+/** Minor-unit factor for a currency (RWF 1, EGP/SDG/USD 100). */
+export function minorFactor(currency: CurrencyCode): number {
+  return 10 ** currencyMeta(currency).decimals;
+}
+
+/**
+ * Deterministic largest-remainder allocation in integer minor units.
+ * The returned integers always add up to `totalMinor` exactly.
+ */
+export function allocateMinorUnits(totalMinor: number, weights: number[]): number[] {
+  const sum = weights.reduce((acc, weight) => acc + weight, 0);
+  if (!(sum > 0)) return weights.map(() => 0);
+  const bases = weights.map((weight) => Math.floor((totalMinor * weight) / sum));
+  const remainders = weights.map((weight, index) =>
+    totalMinor * weight - bases[index] * sum,
+  );
+  let left = totalMinor - bases.reduce((acc, value) => acc + value, 0);
+  while (left > 0) {
+    let best = -1;
+    for (let index = 0; index < weights.length; index += 1) {
+      if (remainders[index] < 0) continue;
+      if (best === -1 || remainders[index] > remainders[best]) best = index;
+    }
+    if (best === -1) break;
+    bases[best] += 1;
+    remainders[best] = -1;
+    left -= 1;
+  }
+  return bases;
+}
+
+/**
+ * By Shares / Guests split. Each entry starts at 1 share; weights must be
+ * positive whole numbers. Amounts are allocated in minor units so the shares
+ * always sum to the total exactly (RWF 0 decimals, EGP/SDG/etc 2 decimals).
+ */
+export function splitByShares(
+  total: number,
+  entries: { userId: string; shares: number }[],
+  currency: CurrencyCode,
+): CustomSplitResult {
+  if (!Number.isFinite(total) || total <= 0) {
+    return { ok: false, shares: [], roundingDelta: 0, error: "invalid-amounts" };
+  }
+  if (entries.length === 0) {
+    return { ok: false, shares: [], roundingDelta: 0, error: "invalid-shares" };
+  }
+  const seen = new Set<string>();
+  for (const entry of entries) {
+    if (!entry.userId || seen.has(entry.userId)) {
+      return { ok: false, shares: [], roundingDelta: 0, error: "invalid-shares" };
+    }
+    seen.add(entry.userId);
+    if (
+      !Number.isFinite(entry.shares) ||
+      entry.shares < 1 ||
+      Math.trunc(entry.shares) !== entry.shares ||
+      entry.shares > 1000
+    ) {
+      return { ok: false, shares: [], roundingDelta: 0, error: "invalid-shares" };
+    }
+  }
+  const factor = minorFactor(currency);
+  const totalMinor = Math.round(total * factor);
+  const allocated = allocateMinorUnits(totalMinor, entries.map((entry) => entry.shares));
+  const shares = entries.map((entry, index) => ({
+    userId: entry.userId,
+    amount: round2(allocated[index] / factor),
+    shareCount: entry.shares,
+  }));
+  return { ok: true, shares, roundingDelta: 0 };
+}
+
+/**
+ * Exact Amounts split. Every participant needs an amount >= 0 and the sum in
+ * minor units must match the expense total exactly.
+ */
+export function splitExact(
+  total: number,
+  entries: { userId: string; amount: number }[],
+  currency: CurrencyCode,
+): CustomSplitResult {
+  if (!Number.isFinite(total) || total <= 0) {
+    return { ok: false, shares: [], roundingDelta: 0, error: "invalid-amounts" };
+  }
+  if (entries.length === 0) {
+    return { ok: false, shares: [], roundingDelta: 0, error: "invalid-amounts" };
+  }
+  const seen = new Set<string>();
+  const factor = minorFactor(currency);
+  let sumMinor = 0;
+  const shares: ExpenseShare[] = [];
+  for (const entry of entries) {
+    if (!entry.userId || seen.has(entry.userId)) {
+      return { ok: false, shares: [], roundingDelta: 0, error: "invalid-amounts" };
+    }
+    seen.add(entry.userId);
+    if (!Number.isFinite(entry.amount) || entry.amount < 0) {
+      return { ok: false, shares: [], roundingDelta: 0, error: "invalid-amounts" };
+    }
+    const minor = Math.round(entry.amount * factor);
+    sumMinor += minor;
+    shares.push({ userId: entry.userId, amount: round2(minor / factor), shareCount: 1 });
+  }
+  if (sumMinor !== Math.round(total * factor)) {
+    return { ok: false, shares: [], roundingDelta: 0, error: "sum-mismatch" };
+  }
+  return { ok: true, shares, roundingDelta: 0 };
+}
+
+/** Unified split entry point used by the store and the form preview. */
+export function computeSplit(input: {
+  mode: SplitMode | undefined;
+  total: number;
+  currency: CurrencyCode;
+  participants: string[];
+  paidBy: string;
+  shareInput?: Record<string, number> | null;
+}): CustomSplitResult {
+  const mode = input.mode ?? "equal";
+  if (mode === "equal") {
+    const result = splitEqually(input.total, input.participants, input.paidBy);
+    return { ok: true, shares: result.shares, roundingDelta: result.roundingDelta };
+  }
+  const inputMap = input.shareInput ?? {};
+  if (mode === "shares") {
+    return splitByShares(
+      input.total,
+      input.participants.map((userId) => ({ userId, shares: inputMap[userId] ?? 1 })),
+      input.currency,
+    );
+  }
+  // exact: every participant must supply an amount.
+  const missing = input.participants.some((userId) => typeof inputMap[userId] !== "number");
+  if (missing) {
+    return { ok: false, shares: [], roundingDelta: 0, error: "invalid-amounts" };
+  }
+  return splitExact(
+    input.total,
+    input.participants.map((userId) => ({ userId, amount: inputMap[userId] })),
+    input.currency,
+  );
 }
 
 /**

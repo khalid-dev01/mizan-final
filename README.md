@@ -83,14 +83,16 @@ enum note below for existing databases.
 12. `supabase/push_subscriptions.sql`
 13. `supabase/settlement_quick_confirm.sql`
 14. `supabase/operational_cleanup.sql` — cleanup indexes used by the alerts cron
-15. `supabase/mizan_plus_manual.sql` — plan columns, anti-tampering, `upgrade_requests`, `grant_plus_plan()`, `my_profile()` with plan fields, Free space limit in `create_space()`
+15. `supabase/mizan_plus_manual.sql` — plan columns, anti-tampering, `upgrade_requests`, `grant_plus_plan()`, `my_profile()` with plan fields, Free space limit in `create_space()` (with per-user lock), direct `groups` INSERT revoked
+16. `supabase/custom_shares.sql` — optional split metadata (`share_mode`, `share_note`, `share_input`, `expense_shares.share_count`), deterministic custom split helpers/triggers, and rebuilt `get_workspace()` with the new columns (private filters unchanged)
 
 ### Existing database (already running MIZAN)
 
 1. Confirm `supabase/pin_hash_protection.sql` has been applied (`my_profile()` must not return `pin_hash`).
 2. Confirm `supabase/private_expenses.sql` has been applied (private expense filters, `settlements_before_write()`, `get_workspace()`).
 3. Run `supabase/operational_cleanup.sql` if not applied yet.
-4. Run `supabase/mizan_plus_manual.sql` last.
+4. Re-run `supabase/mizan_plus_manual.sql` (includes the hardened trigger, `groups` INSERT guard, and the `create_space()` per-user lock).
+5. Run `supabase/custom_shares.sql` last.
 
 Notes:
 
@@ -98,6 +100,10 @@ Notes:
   not modify or re-add enum values.
 - `mizan_plus_manual.sql` does **not** touch `settlements_before_write()`,
   `audit_action` or private-expense filtering.
+- `custom_shares.sql` keeps `expense_shares.amount` as the ledger source of truth
+  and adds optional split metadata only. It rebuilds `get_workspace()` with the
+  new columns but keeps every `can_view_expense()` / `can_view_settlement()`
+  filter, and does not touch `settlements_before_write()` or `audit_action`.
 - `mizan_plus_manual.sql` drops and recreates `my_profile()` because its return
   columns change. `get_workspace()` embeds `to_jsonb(my_profile())`, so it picks
   up `plan`, `plan_expires_at` and `is_plus` without being redefined.
